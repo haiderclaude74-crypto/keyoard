@@ -3141,10 +3141,46 @@ class MyKeyboardService : InputMethodService() {
             .split(" ").filter { it.isNotEmpty() }
     }
 
+    /** روابط مواقع التواصل: الاسم يظهر على الزر، والرابط ينكتب بالحقل (تكمل بعده اسم الحساب أو الرقم) */
+    private val socialLinks: Map<String, String> = linkedMapOf(
+        "واتساب" to "https://wa.me/964",
+        "تيليكرام" to "https://t.me/",
+        "انستغرام" to "https://instagram.com/",
+        "فيسبوك" to "https://facebook.com/",
+        "ماسنجر" to "https://m.me/",
+        "تيك توك" to "https://tiktok.com/@",
+        "سناب شات" to "https://snapchat.com/add/",
+        "يوتيوب" to "https://youtube.com/@",
+        "X تويتر" to "https://x.com/",
+        "ثريدز" to "https://threads.com/@",
+        "لينكدإن" to "https://linkedin.com/in/",
+        "بنترست" to "https://pinterest.com/",
+        "ديسكورد" to "https://discord.gg/",
+        "ريديت" to "https://reddit.com/user/",
+        "تويتش" to "https://twitch.tv/",
+        "GitHub" to "https://github.com/",
+        "@" to "@",
+        "#" to "#",
+        "_" to "_",
+        "https://" to "https://",
+        "www." to "www.",
+        ".com" to ".com",
+        ".iq" to ".iq",
+        "@gmail.com" to "@gmail.com",
+        "@yahoo.com" to "@yahoo.com",
+        "@hotmail.com" to "@hotmail.com",
+        "@icloud.com" to "@icloud.com"
+    )
+    private val SOCIAL_CAT = "🌐 تواصل"
+
     private val symCats: List<Pair<String, List<String>>> by lazy {
         fun l(t: String) = t.split(" ").filter { it.isNotEmpty() }
         listOf(
             "⭐ عام" to symbolsList,
+            SOCIAL_CAT to socialLinks.keys.toList(),
+            "✨ بايو" to l("✦ ✧ ✩ ✪ ✫ ✯ ⋆ ˚ ｡ ° ✿ ❀ ꕥ ☾ ☽ ♡ ♥ ღ ➳ ➵ ༄ ༉ ೃ ࿐ ༆ ꧁ ꧂ ༺ ༻ 『 』 「 」 【 】 《 》 〖 〗 ⌜ ⌟ ╰ ╯ ╭ ╮ ∘ • ◦ ● ○ ◉ ◎ ┊ ┆ ︱ ⤷ ↳ ➤ ✎ ✉ ☏ ✆ ⌨ ♛ ♕ ♚ ⚡ ∞ ☯"),
+            "♈ أبراج وألعاب" to l("♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ ⛎ ♔ ♕ ♖ ♗ ♘ ♙ ♚ ♛ ♜ ♝ ♞ ♟ ♠ ♣ ♥ ♦ ♤ ♧ ♡ ♢ ⚀ ⚁ ⚂ ⚃ ⚄ ⚅"),
+            "⌘ تقنية" to l("⌘ ⌥ ⇧ ⌃ ⌫ ⌦ ⏎ ⇥ ⇪ ⎋ ⏏ ⏯ ⏮ ⏭ ⏩ ⏪ ⏸ ⏹ ⏺ ⏻ ⏼ ⭘ ⌚ ⌛ ⏰ ⏱ ⏲ ⏳ ⌨ ✆ ☎ ☏ ✉ ⚙ ⚠ ⚡ ♻ ♿ ⚐ ⚑ ✔ ✘ ☑ ☒ { } [ ] < > | \\ / ~ ^ `"),
             "➜ أسهم" to l("← ↑ → ↓ ↔ ↕ ↖ ↗ ↘ ↙ ⇐ ⇑ ⇒ ⇓ ⇔ ⇕ ➔ ➜ ➝ ➞ ➟ ➠ ➡ ➢ ➣ ➤ ➥ ➦ ➧ ➨ ➩ ➪ ➫ ➬ ➭ ➮ ➯ ➱ ➲ ↩ ↪ ↺ ↻ ⟲ ⟳ ⇄ ⇅ ⇆ ⇇ ⇈ ⇉ ⇊ ▶ ◀ ▷ ◁ » « › ‹ ⤴ ⤵ ↰ ↱ ↲ ↳ ↴ ↵"),
             "❤ قلوب ونجوم" to l("❤ ♥ ♡ ❣ ❥ ❦ ❧ ღ ❢ ❤ ☆ ★ ✪ ✫ ✬ ✭ ✮ ✯ ✰ ✶ ✷ ✸ ✹ ✺ ✡ ✱ ✲ ✳ ✴ ✵ ⭐ ✦ ✧ ❂ ☀ ☼ ⚝ ⛤ ⛥ ⛦ ⛧"),
             "✿ زهور وزخرفة" to l("❀ ❁ ❂ ❃ ✿ ❊ ❋ ✾ ✽ ✻ ✼ ❖ ♔ ♕ ♖ ♗ ♘ ♙ ☙ ☘ ⚘ ⚜ ✠ ✙ ✚ ✛ ✜ ✝ ✞ ✟ ☩ ☨ ☦ ☥ ༺ ༻ ꧁ ꧂ ❝ ❞ ❛ ❜ ❮ ❯ ۞ ۩ ᯽ ꕥ ༒ ᭄ ꦿ"),
@@ -3509,14 +3545,22 @@ class MyKeyboardService : InputMethodService() {
                 box.addView(hScroll(*symCats.mapIndexed { i, c ->
                     chip(c.first, i == symCat) { symCat = i; renderAll() }
                 }.toTypedArray()))
-                box.addView(emojiGrid(symCats[symCat.coerceIn(0, symCats.size - 1)].second, 8, 22f) { pickText(it) })
+                val (catName, items) = symCats[symCat.coerceIn(0, symCats.size - 1)]
+                if (catName == SOCIAL_CAT) {
+                    // بدون تكرار بالضغط المطوّل حتى ما ينكتب الرابط عدة مرات
+                    box.addView(emojiGrid(items, 3, 14f, false) { pickText(socialLinks[it] ?: it) })
+                } else {
+                    box.addView(emojiGrid(items, 8, 22f) { pickText(it) })
+                }
             }
             else -> box.addView(emojiGrid(kaomojiList, 3, 15f) { pickText(it) })
         }
         return box
     }
 
-    private fun emojiGrid(items: List<String>, cols: Int, size: Float, onPick: (String) -> Unit): View {
+    private fun emojiGrid(
+        items: List<String>, cols: Int, size: Float, canRepeat: Boolean = true, onPick: (String) -> Unit
+    ): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val cellH = if (cols >= 6) dp(44) else dp(40)
         items.chunked(cols).forEach { chunk ->
@@ -3542,7 +3586,7 @@ class MyKeyboardService : InputMethodService() {
                         }
                     }
                     setOnClickListener { fx(it); onPick(e) }
-                    setOnLongClickListener {
+                    if (canRepeat) setOnLongClickListener {
                         fx(it)
                         holding = true
                         rep.run()
