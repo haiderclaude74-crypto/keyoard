@@ -107,6 +107,9 @@ class MediaPermissionActivity : android.app.Activity() {
 
 class MyKeyboardService : InputMethodService() {
 
+    /** علامة تميّز أزرار الكيبورد (لالتقاط اللمسات القريبة منها) */
+    private val KEY_TAG = "kbKey"
+
     companion object {
         const val AR = 0
         const val EN = 1
@@ -257,6 +260,8 @@ class MyKeyboardService : InputMethodService() {
     private var padL = 0
     private var padR = 0
     private var padB = 0
+    private var touchSens = 50          // حساسية اللمس 0..100 (50 = العادي)
+    private var lpDelay = 380           // مدة الضغطة المطوّلة بالملّي ثانية
     private var arVar = 0
     private var enVar = 0
     private val layouts = HashMap<Int, MutableList<MutableList<String>>>()
@@ -407,7 +412,25 @@ class MyKeyboardService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content = object : LinearLayout(this) {
+            private var snapX = 0f
+            private var snapY = 0f
+
+            // الحساسية العالية: اللمسة اللي تقع بالفراغ بين الأزرار تنحسب لأقرب زر
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    val s = gapSnap(this, ev.x, ev.y)
+                    snapX = s.first
+                    snapY = s.second
+                }
+                if (snapX == 0f && snapY == 0f) return super.dispatchTouchEvent(ev)
+                val moved = MotionEvent.obtain(ev)
+                moved.offsetLocation(snapX, snapY)
+                val handled = super.dispatchTouchEvent(moved)
+                moved.recycle()
+                return handled
+            }
+        }.apply { orientation = LinearLayout.VERTICAL }
         renderAll()
         return root
     }
@@ -665,6 +688,8 @@ class MyKeyboardService : InputMethodService() {
         padL = prefs.getInt("padL", 0).coerceAtLeast(0)
         padR = prefs.getInt("padR", 0).coerceAtLeast(0)
         padB = prefs.getInt("padB", 0).coerceAtLeast(0)
+        touchSens = prefs.getInt("touchSens", 50).coerceIn(0, 100)
+        lpDelay = prefs.getInt("lpDelay", 380).coerceIn(150, 700)
         arVar = prefs.getInt("arVar", 0).coerceIn(0, arVariants.size - 1)
         enVar = prefs.getInt("enVar", 0).coerceIn(0, enVariants.size - 1)
         if (!prefs.getBoolean("mig5", false)) {
@@ -826,6 +851,7 @@ class MyKeyboardService : InputMethodService() {
         heightScale = 1f
         gapDp = 5
         padL = 0; padR = 0; padB = 0
+        touchSens = 50; lpDelay = 380
         arVar = 5; enVar = 0
         kbStyle = 1; samPage = 0; samAr = false
         numRow = false
@@ -1792,6 +1818,52 @@ class MyKeyboardService : InputMethodService() {
         renderAll()
     }
 
+    /** أقصى انزلاق للإصبع خارج الزر قبل ما تنلغي الضغطة: 4dp (قليلة) ← 14dp (العادي) ← 34dp (عالية) */
+    private fun touchSlack(): Int =
+        if (touchSens <= 50) dp(4) + (dp(10) * touchSens / 50)
+        else dp(14) + (dp(20) * (touchSens - 50) / 50)
+
+    /**
+     * يرجّع الإزاحة اللازمة حتى تدخل اللمسة داخل أقرب زر، أو (0,0) إذا ما تحتاج.
+     * تشتغل فقط فوق 50%، وكل ما زادت الحساسية كبرت المسافة الملتقطة (لحد 12dp).
+     */
+    private fun gapSnap(area: ViewGroup, x: Float, y: Float): Pair<Float, Float> {
+        val none = Pair(0f, 0f)
+        if (touchSens <= 50 || editMode || showSettings || panel != P_KEYS) return none
+        val reach = dp(12) * (touchSens - 50) / 50f
+        var best = none
+        var bestD = reach * reach
+        var onKey = false
+        fun scan(g: ViewGroup, ox: Float, oy: Float) {
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i)
+                if (c.visibility != View.VISIBLE) continue
+                val l = ox + c.left
+                val t = oy + c.top
+                if (c.tag == KEY_TAG) {
+                    val r = l + c.width
+                    val b = t + c.height
+                    if (x >= l && x < r && y >= t && y < b) {
+                        onKey = true
+                    } else {
+                        // أقرب نقطة داخل الزر (بمقدار 1 بكسل من الحافة)
+                        val nx = x.coerceIn(l + 1f, maxOf(l + 1f, r - 1f))
+                        val ny = y.coerceIn(t + 1f, maxOf(t + 1f, b - 1f))
+                        val d = (nx - x) * (nx - x) + (ny - y) * (ny - y)
+                        if (d <= bestD) {
+                            bestD = d
+                            best = Pair(nx - x, ny - y)
+                        }
+                    }
+                } else if (c is ViewGroup) {
+                    scan(c, l - c.scrollX, t - c.scrollY)
+                }
+            }
+        }
+        scan(area, 0f, 0f)
+        return if (onKey) none else best
+    }
+
     private fun key(
         id: String, text: String, weight: Float, hMul: Float, bg: Int, size: Float,
         repeat: Boolean = false, preview: Boolean = false,
@@ -1828,6 +1900,7 @@ class MyKeyboardService : InputMethodService() {
         val isSel = editMode && id == selId
         v.background = keyDrawable(if (isSel) SELECT_BG else bg, id in SAM_ROUND)
         v.isClickable = true
+        v.tag = KEY_TAG
         val g = dp(gapDp) / 2
         val hPx = (dp(46) * heightScale * hMul).toInt().coerceAtLeast(dp(18))
         v.layoutParams = LinearLayout.LayoutParams(0, hPx, weight).apply { setMargins(g, g, g, g) }
@@ -1917,7 +1990,7 @@ class MyKeyboardService : InputMethodService() {
                 repeater.run()
             }
         }
-        val slack = dp(14)
+        val slack = touchSlack()
         val swipeStart = dp(28)
         val swipeStep = dp(40)
         v.setOnTouchListener { view, ev ->
@@ -1938,12 +2011,12 @@ class MyKeyboardService : InputMethodService() {
                         view.alpha = 0.8f
                         view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
                         if (preview) showPreview(view, text)
-                        if (repeat) ui.postDelayed(repStart, 350)
-                        if (extras.isNotEmpty()) ui.postDelayed(lpRun, 380)
+                        if (repeat) ui.postDelayed(repStart, (lpDelay - 30).toLong())
+                        if (extras.isNotEmpty()) ui.postDelayed(lpRun, lpDelay.toLong())
                         if (id == "::SPACE" || id == "::NSPACE") {
                             cursorMode = false
                             lastRawX = ev.rawX
-                            ui.postDelayed(cursorRun, 380)
+                            ui.postDelayed(cursorRun, lpDelay.toLong())
                         }
                     }
                 }
@@ -4261,6 +4334,7 @@ class SettingsActivity : Activity() {
         buildLetters()
         buildEditor()
         buildSuggest()
+        buildTouch()
         buildInteract()
         // توقيع أسفل الصفحة
         container.addView(tv("تصميم حيدر كحيط", 13f, subCol).apply {
@@ -4515,6 +4589,20 @@ class SettingsActivity : Activity() {
         })
     }
 
+    private fun buildTouch() {
+        val c = card("👆 حساسية اللمس")
+        val sens = prefs.getInt("touchSens", 50).coerceIn(0, 100)
+        slider(c, "👆 الحساسية", 0, 100, sens, { "$it%" }) { v -> save { putInt("touchSens", v) } }
+        note(c, "50% هي العادي. ارفعها إذا أكو أحرف تضيع وأنت تكتب بسرعة: الإصبع يگدر ينزلق أكثر، واللمسة بين زرّين تنحسب لأقربهم. نزّلها إذا تنكتب أحرف بالغلط من تسحب إصبعك.")
+        val lpMs = prefs.getInt("lpDelay", 380).coerceIn(150, 700)
+        slider(c, "⏱ المطوّلة", 150, 700, lpMs, { "$it" }) { v -> save { putInt("lpDelay", v) } }
+        note(c, "مدة الضغطة المطوّلة بالملّي ثانية (العادي 380). أقل = تستجيب أسرع.")
+        c.addView(smallBtn("↺ رجّع حساسية اللمس للعادي", chipCol, txtCol) {
+            save { putInt("touchSens", 50); putInt("lpDelay", 380) }
+            render()
+        })
+    }
+
     private fun buildInteract() {
         val c = card("📳 التفاعل")
         toggle(c, "📳 اهتزاز عند الضغط", "hap", true)
@@ -4528,6 +4616,7 @@ class SettingsActivity : Activity() {
                 save {
                     putFloat("hs", 1f); putFloat("fs", 1f); putInt("gap", 5)
                     putInt("padL", 0); putInt("padR", 0); putInt("padB", 0)
+                    putInt("touchSens", 50); putInt("lpDelay", 380)
                     putInt("arVar", 5); putInt("enVar", 0); putInt("kbStyle", 1)
                     putBoolean("numRow", false); putBoolean("hideHints", false)
                     putInt("theme", 0); putInt("accent", 0)
