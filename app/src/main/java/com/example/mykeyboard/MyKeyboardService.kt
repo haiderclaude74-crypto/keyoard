@@ -260,6 +260,8 @@ class MyKeyboardService : InputMethodService() {
     private var padL = 0
     private var padR = 0
     private var padB = 0
+    private var needsRender = true      // الواجهة تحتاج إعادة رسم قبل ما تظهر
+    private var fieldSig = ""           // خصائص حقل الكتابة اللي مرسوم عليه الكيبورد
     private var touchSens = 50          // حساسية اللمس 0..100 (50 = العادي)
     private var lpDelay = 380           // مدة الضغطة المطوّلة بالملّي ثانية
     private var arVar = 0
@@ -437,6 +439,7 @@ class MyKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        val hadShift = shift
         shift = false
         // فتح جديد للكيبورد: يرجع دائماً لوحة الأحرف (مو أرقام/سمايلات)
         if (!restarting) resetPanels()
@@ -444,12 +447,24 @@ class MyKeyboardService : InputMethodService() {
         trSeg.setLength(0)
         ui.removeCallbacks(trRun)
         inputStartAt = SystemClock.uptimeMillis()
-        snapAfter = try { currentInputConnection?.getTextAfterCursor(300, 0)?.toString() ?: "" } catch (e: Exception) { "" }
-        if (::root.isInitialized) renderAll()
+        // القراءة من التطبيق تنتظر رده (وبتقسيم الشاشة ممكن يتأخر ويعلّق الكيبورد)، فنقرأ فقط إذا الترجمة شغّالة
+        snapAfter = if (!trActive()) "" else
+            try { currentInputConnection?.getTextAfterCursor(300, 0)?.toString() ?: "" } catch (e: Exception) { "" }
+        if (!::root.isInitialized) return
+        // بعض التطبيقات تعيد تشغيل الإدخال أثناء الكتابة: إعادة رسم الأزرار وقتها تضيّع الضغطة،
+        // فنعيد الرسم فقط إذا تغيّر شي فعلاً
+        val sig = "${info?.inputType}|${info?.imeOptions}|$fieldNoSug"
+        if (!restarting || needsRender || hadShift || sig != fieldSig) {
+            fieldSig = sig
+            renderAll()
+        } else {
+            updateSuggestions()
+        }
     }
 
     /** يرجّع الكيبورد للأحرف: يُغلق أي لوحة (سمايلات، ترجمة، ضبط...) عند إخفاء الكيبورد */
     private fun resetPanels() {
+        needsRender = true
         stopVoice()
         panel = P_KEYS
         // لوحة الأرقام/الرموز (سامسونج) ترجع للأحرف
@@ -479,7 +494,8 @@ class MyKeyboardService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
-        if (::root.isInitialized) renderAll()
+        // ما نرسم مرتين: onStartInputView يرسم عادةً قبل ظهور النافذة
+        if (::root.isInitialized && needsRender) renderAll()
     }
 
     override fun onUpdateSelection(
@@ -971,6 +987,7 @@ class MyKeyboardService : InputMethodService() {
     // ================= الرسم العام =================
 
     private fun renderAll() {
+        needsRender = false
         dismissPreview()
         cachedPanel = null
         cachedKind = -1
