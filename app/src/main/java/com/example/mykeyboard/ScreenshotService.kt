@@ -633,21 +633,12 @@ class ScreenshotService : AccessibilityService() {
             text = label; textSize = 13f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(bg) }
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+            layoutParams = LinearLayout.LayoutParams(dp(150), dp(42)).apply { topMargin = dp(4) }
             setOnClickListener { click() }
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xEE1E1E22.toInt()) }
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-        }
-        fun newRow() = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
-        }
-        val row1 = newRow(); val row2 = newRow()
-        bar.addView(row1); bar.addView(row2)
+        // أزرار عمودية تنبثق من الزر العائم
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val row1 = bar; val row2 = bar
 
         // بطاقة نتيجة الترجمة (تطلع أسفل الشاشة)
         val resultTv = TextView(this).apply {
@@ -678,7 +669,7 @@ class ScreenshotService : AccessibilityService() {
             gravity = Gravity.BOTTOM
             leftMargin = dp(8); rightMargin = dp(8); bottomMargin = dp(24)
         })
-        val showResult: (String) -> Unit = { t -> lastTr = t; resultTv.text = t; resultBox.visibility = View.VISIBLE }
+        val showResult: (String) -> Unit = { t -> lastTr = t; resultTv.text = t; resultBox.visibility = View.VISIBLE; resultBox.bringToFront() }
 
         row1.addView(btn("✕ إغلاق", 0xFF55555C.toInt()) { closePanel() })
         if (!translateMode) {
@@ -714,14 +705,12 @@ class ScreenshotService : AccessibilityService() {
             langBtn.text = "→ " + (tlList.firstOrNull { it.first == tl }?.second ?: tl)
         }
         row2.addView(langBtn)
-        val row3 = newRow()
-        bar.addView(row3)
+        val row3 = bar
         lateinit var srcBtn: TextView
         srcBtn = btn("من: " + src().name, 0xFF55555C.toInt()) { nextSrc(); srcBtn.text = "من: " + src().name }
         row3.addView(srcBtn)
         row3.addView(btn("🎧 ترجمة صوت", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
         }
-        if (!translateMode) bar.removeView(row2)
         val hint = TextView(this).apply {
             text = if (translateMode) "اضغط على نص لترجمته • ارسم مربع ثم 🌐 أو 🔴 • 🎧 للصوت"
                 else "اسحب لرسم مربع • اضغط على نص لنسخه • 🖼 قراءة الصور"
@@ -730,12 +719,36 @@ class ScreenshotService : AccessibilityService() {
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        top.addView(bar, LinearLayout.LayoutParams(-1, -2))
         top.addView(hint, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4) })
         root.addView(top, FrameLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.TOP
             topMargin = dp(36); leftMargin = dp(8); rightMargin = dp(8)
         })
+
+        // مكان القائمة: تحت الزر، وإذا ما في مكان فوقه
+        val anchor = if (translateMode) floatView2 else floatView
+        val at = IntArray(2)
+        anchor?.getLocationOnScreen(at)
+        val dm = realMetrics()
+        val count = bar.childCount
+        val menuH = count * dp(46)
+        val below = at[1] + dp(54) + menuH <= dm.heightPixels - dp(24)
+        val menuY = if (below) at[1] + dp(50) else (at[1] - menuH - dp(6)).coerceAtLeast(dp(24))
+        val menuX = at[0].coerceIn(dp(4), (dm.widthPixels - dp(154)).coerceAtLeast(dp(4)))
+        root.addView(bar, FrameLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            leftMargin = menuX; topMargin = menuY
+        })
+        // حركة الانبثاق: كل زر يطلع من مكان الزر العائم بالتتابع
+        for (i in 0 until count) {
+            val v = bar.getChildAt(i)
+            val step = if (below) i else count - 1 - i
+            v.alpha = 0f; v.scaleX = 0.3f; v.scaleY = 0.3f
+            v.pivotX = dp(25).toFloat()
+            v.translationY = (if (below) -1 else 1) * (step + 1) * dp(46).toFloat()
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setStartDelay(step * 25L).setDuration(180).start()
+        }
 
         sv.onTapCopy = { t ->
             if (translateMode) translateAsync(t, null, showResult)
