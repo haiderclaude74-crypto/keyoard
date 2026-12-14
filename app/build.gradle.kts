@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mykeyboard"
         minSdk = 21
         targetSdk = 34
-        versionCode = 17
-        versionName = "17"
+        versionCode = 18
+        versionName = "18"
     }
 
     // توقيع ثابت: كل نسخة جديدة تتحدّث فوق القديمة بدون حذف التطبيق
