@@ -171,7 +171,7 @@ class MyKeyboardService : InputMethodService() {
     private var fontScale = 1f
     private var sugOn = true
     private var hapticOn = true
-    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "num", "font", "tr", "mic", "shot", "attach")
     private val toolOrder = toolIds.toMutableList()
     private val hiddenTools = HashSet<String>()
     private val hiddenKeys = HashSet<String>()
@@ -1068,6 +1068,7 @@ class MyKeyboardService : InputMethodService() {
             when (id) {
                 "set" -> row.addView(toolBtn("⚙", false, 1f) { openSettingsApp() })
                 "clip" -> row.addView(toolBtn("📋", panel == P_CLIP, 1f) { togglePanel(P_CLIP) })
+                "num" -> row.addView(toolBtn("123", panel == P_KEYS && mode == SYM && samPage == 0, 1f) { openNumbers() })
                 "font" -> row.addView(toolBtn("𝓐", panel == P_FONT || activeStyle != null, 1f) { togglePanel(P_FONT) })
                 "tr" -> row.addView(toolBtn(if (trAuto) "文A·" + trLang.uppercase() else "文A", trAuto || panel == P_TR, if (trAuto) 1.5f else 1f) {
                     togglePanel(P_TR)
@@ -1131,7 +1132,7 @@ class MyKeyboardService : InputMethodService() {
 
     private fun toolOrderRow(): View {
         val icons = mapOf(
-            "set" to "⚙", "clip" to "📋", "font" to "𝓐",
+            "set" to "⚙", "clip" to "📋", "num" to "123", "font" to "𝓐",
             "tr" to "文A", "mic" to "🎤", "shot" to "📸", "attach" to "📎"
         )
         val row = LinearLayout(this).apply {
@@ -1589,7 +1590,7 @@ class MyKeyboardService : InputMethodService() {
     private fun keyName(id: String): String = when (id) {
         "::SHIFT" -> "Shift"
         "::DEL" -> "حذف"
-        "::SYM" -> "أرقام/رموز"
+        "::SYM" -> "@?! اختصارات"
         "::SYM2" -> "@?! رموز"
         "::NUM" -> "123 أرقام"
         "::LANG" -> "🌐 اللغة"
@@ -1667,7 +1668,7 @@ class MyKeyboardService : InputMethodService() {
                 shift = !shift; renderContent()
             }
             "::DEL" -> key(id, "⌫", 1.5f * w, h, pal.special, 20f, repeat = true) { deleteOne() }
-            "::SYM" -> key(id, symLabel(), (if (sam) 1.25f else 1.4f) * w, h, pal.special, 16f) { toggleSym() }
+            "::SYM" -> key(id, symLabel(), (if (sam) 1.25f else 1.4f) * w, h, pal.special, 16f) { toggleSym(1) }
             "::SYM2" -> key(id, "@?!", 1.25f * w, h, pal.special, 13f) { toggleSym(1) }
             "::NUM" -> key(id, "123", 1.25f * w, h, pal.special, 16f) { samPage = 0; renderContent() }
             "::EMOJI" -> key(id, "😊", 1.2f * w, h, pal.special, 18f) { togglePanel(P_GIF) }
@@ -1748,7 +1749,24 @@ class MyKeyboardService : InputMethodService() {
 
     private fun symLabel() =
         if (mode == SYM) (if (lastLetterMode == AR) "أبج" else "ABC")
-        else "123"
+        else "@?!"
+
+    /** زر 123 بالشريط العلوي: يفتح الأرقام، وضغطة ثانية ترجع للأحرف */
+    private fun openNumbers() {
+        if (mode == SYM && samPage == 0 && panel == P_KEYS && !showSettings) {
+            mode = lastLetterMode
+        } else {
+            if (mode != SYM) lastLetterMode = mode
+            mode = SYM
+            samPage = 0
+        }
+        panel = P_KEYS
+        showSettings = false
+        editMode = false
+        selId = null
+        shift = false
+        renderAll()
+    }
 
     private fun toggleSym(page: Int = 0) {
         if (mode == SYM) {
@@ -4173,9 +4191,9 @@ class SettingsActivity : Activity() {
     private val subCol = 0xFF6B6B70.toInt()
     private val chipCol = 0xFFE9E9EE.toInt()
 
-    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "num", "font", "tr", "mic", "shot", "attach")
     private val toolNames = mapOf(
-        "set" to "⚙ الضبط", "clip" to "📋 الحافظة", "font" to "𝓐 الخطوط", "tr" to "文A ترجمة",
+        "set" to "⚙ الضبط", "clip" to "📋 الحافظة", "num" to "123 الأرقام", "font" to "𝓐 الخطوط", "tr" to "文A ترجمة",
         "mic" to "🎤 صوت", "shot" to "📸 لقطة شاشة", "attach" to "📎 مرفق"
     )
     private val arNames = listOf("قياسي", "أبجدي", "أبجد هوز", "عراقي", "مبسط", "سامسونج", "آيفون")
