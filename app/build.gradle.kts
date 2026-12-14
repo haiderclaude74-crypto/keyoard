@@ -11,12 +11,26 @@ android {
         applicationId = "com.example.mykeyboard"
         minSdk = 21
         targetSdk = 34
-        versionCode = 10
-        versionName = "10.0"
+        versionCode = 17
+        versionName = "17"
+    }
+
+    // توقيع ثابت: كل نسخة جديدة تتحدّث فوق القديمة بدون حذف التطبيق
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("mykeyboard.keystore")
+            storePassword = "mykeyboard123"
+            keyAlias = "mykeyboard"
+            keyPassword = "mykeyboard123"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
+            signingConfig = signingConfigs.getByName("fixed")
             isMinifyEnabled = false
         }
     }
