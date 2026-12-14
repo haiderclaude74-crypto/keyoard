@@ -45,18 +45,21 @@ object Ocr {
     }
 
     private var engine: TessBaseAPI? = null
+    private var engineLangs = ""
 
     /** keep=true يبقي المحرك محمّل (للترجمة الحية حتى تكون أسرع)، وrelease() يحرّره */
     @Synchronized
-    fun recognize(ctx: Context, src: Bitmap, keep: Boolean = false): String {
+    fun recognize(ctx: Context, src: Bitmap, keep: Boolean = false, langs: String = "ara+eng", fast: Boolean = false): String {
+        if (engine != null && engineLangs != langs) release()
         var api = engine
         if (api == null) {
             api = TessBaseAPI()
-            if (!api.init(ctx.filesDir.absolutePath, "ara+eng")) { api.recycle(); return "" }
+            if (!api.init(ctx.filesDir.absolutePath, langs)) { api.recycle(); return "" }
             engine = api
+            engineLangs = langs
         }
         try {
-            api.setImage(prep(src))
+            api.setImage(prep(if (fast) shrink(src) else src, if (fast) 800 else 900))
             val t = api.getUTF8Text() ?: ""
             return t.replace(Regex("\n{3,}"), "\n\n").trim()
         } finally {
@@ -71,11 +74,16 @@ object Ocr {
     }
 
     /** تدرّج رمادي + قلب الألوان إذا الخلفية غامقة + تكبير الصور الصغيرة (يحسّن الدقة) */
-    private fun prep(src: Bitmap): Bitmap {
+    private fun shrink(b: Bitmap): Bitmap =
+        if (b.width > 800 && b.height < b.width)
+            Bitmap.createScaledBitmap(b, 800, (b.height * 800f / b.width).toInt().coerceAtLeast(1), true)
+        else b
+
+    private fun prep(src: Bitmap, minW: Int): Bitmap {
         var b = src
-        if (b.width < 900) {
-            val k = 900f / b.width
-            b = Bitmap.createScaledBitmap(b, 900, (b.height * k).toInt().coerceAtLeast(1), true)
+        if (b.width < minW) {
+            val k = minW.toFloat() / b.width
+            b = Bitmap.createScaledBitmap(b, minW, (b.height * k).toInt().coerceAtLeast(1), true)
         }
         // متوسط السطوع بأخذ عينات
         var sum = 0L; var n = 0

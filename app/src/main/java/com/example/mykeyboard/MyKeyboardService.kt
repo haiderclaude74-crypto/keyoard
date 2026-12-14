@@ -171,7 +171,7 @@ class MyKeyboardService : InputMethodService() {
     private var fontScale = 1f
     private var sugOn = true
     private var hapticOn = true
-    private val toolIds = listOf("set", "clip", "grab", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach")
     private val toolOrder = toolIds.toMutableList()
     private val hiddenTools = HashSet<String>()
     private val hiddenKeys = HashSet<String>()
@@ -1068,7 +1068,6 @@ class MyKeyboardService : InputMethodService() {
             when (id) {
                 "set" -> row.addView(toolBtn("⚙", false, 1f) { openSettingsApp() })
                 "clip" -> row.addView(toolBtn("📋", panel == P_CLIP, 1f) { togglePanel(P_CLIP) })
-                "grab" -> row.addView(toolBtn("📄", ScreenshotService.floatOn(), 1f) { toggleGrabFloat() })
                 "font" -> row.addView(toolBtn("𝓐", panel == P_FONT || activeStyle != null, 1f) { togglePanel(P_FONT) })
                 "tr" -> row.addView(toolBtn(if (trAuto) "文A·" + trLang.uppercase() else "文A", trAuto || panel == P_TR, if (trAuto) 1.5f else 1f) {
                     togglePanel(P_TR)
@@ -1086,7 +1085,10 @@ class MyKeyboardService : InputMethodService() {
 
     // ================= زر عائم لنسخ نص أي برنامج =================
 
-    private fun toggleGrabFloat() {
+    private fun floatIsOn(translate: Boolean) =
+        if (translate) ScreenshotService.trFloatOn() else ScreenshotService.copyFloatOn()
+
+    private fun toggleFloat(translate: Boolean) {
         if (ScreenshotService.instance == null) {
             toast("فعّل خدمة \"كيبوردي - لقطة الشاشة\" من إمكانية الوصول (تُستخدم أيضاً لنسخ النص)")
             try {
@@ -1098,9 +1100,9 @@ class MyKeyboardService : InputMethodService() {
             }
             return
         }
-        val on = !ScreenshotService.floatOn()
-        ScreenshotService.setFloat(on)
-        toast(if (on) "ظهر الزر العائم 📄 — اضغطه بأي برنامج وحدد النص لنسخه" else "انغلق الزر العائم")
+        val on = !floatIsOn(translate)
+        ScreenshotService.setFloat(translate, on)
+        toast(if (!on) "انغلق الزر العائم" else if (translate) "ظهر زر الترجمة العائم 🌐" else "ظهر زر النسخ العائم 📄")
         ui.postDelayed({ renderAll() }, 300)
     }
 
@@ -1129,7 +1131,7 @@ class MyKeyboardService : InputMethodService() {
 
     private fun toolOrderRow(): View {
         val icons = mapOf(
-            "set" to "⚙", "clip" to "📋", "grab" to "📄", "font" to "𝓐",
+            "set" to "⚙", "clip" to "📋", "font" to "𝓐",
             "tr" to "文A", "mic" to "🎤", "shot" to "📸", "attach" to "📎"
         )
         val row = LinearLayout(this).apply {
@@ -3513,7 +3515,8 @@ class MyKeyboardService : InputMethodService() {
                 trReset()
                 backToKeys()
             },
-            chip("✍ ترجم نص الحقل الآن", false) { translateField() }
+            chip("✍ ترجم نص الحقل الآن", false) { translateField() },
+            chip(if (floatIsOn(true)) "🌐 إخفاء الزر العائم" else "🌐 زر الترجمة العائم", floatIsOn(true)) { toggleFloat(true) }
         ))
         return box
     }
@@ -3806,6 +3809,8 @@ class MyKeyboardService : InputMethodService() {
             saveClips()
             renderContent()
         })
+        top.addView(pill(if (floatIsOn(false)) "📄 إخفاء الزر" else "📄 زر النسخ", 1.3f,
+            if (floatIsOn(false)) pal.accent else pal.key, 38, 13f) { toggleFloat(false) })
         box.addView(top)
         box.addView(label(
             if (clips.isEmpty()) "انسخ أي نص وراح يظهر هنا، واضغط عليه حتى يتلصق"
@@ -4168,9 +4173,9 @@ class SettingsActivity : Activity() {
     private val subCol = 0xFF6B6B70.toInt()
     private val chipCol = 0xFFE9E9EE.toInt()
 
-    private val toolIds = listOf("set", "clip", "grab", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach")
     private val toolNames = mapOf(
-        "set" to "⚙ الضبط", "clip" to "📋 الحافظة", "grab" to "📄 نسخ من الشاشة", "font" to "𝓐 الخطوط", "tr" to "文A ترجمة",
+        "set" to "⚙ الضبط", "clip" to "📋 الحافظة", "font" to "𝓐 الخطوط", "tr" to "文A ترجمة",
         "mic" to "🎤 صوت", "shot" to "📸 لقطة شاشة", "attach" to "📎 مرفق"
     )
     private val arNames = listOf("قياسي", "أبجدي", "أبجد هوز", "عراقي", "مبسط", "سامسونج", "آيفون")

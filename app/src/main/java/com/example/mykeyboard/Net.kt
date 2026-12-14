@@ -13,11 +13,8 @@ object Net {
         c.connectTimeout = 8000
         c.readTimeout = 8000
         c.setRequestProperty("User-Agent", "Mozilla/5.0")
-        return try {
-            c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            c.disconnect()
-        }
+        // لا نستدعي disconnect حتى يبقى الاتصال مفتوح (أسرع)
+        return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
     /** ترجمة عبر نقطة Google Translate غير الرسمية (بدون مفتاح). */

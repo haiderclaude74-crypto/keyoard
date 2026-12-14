@@ -14,6 +14,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.DisplayMetrics
 import android.view.Display
 import android.graphics.PixelFormat
@@ -58,11 +61,26 @@ class ScreenshotService : AccessibilityService() {
     private var lastSmall: IntArray? = null
     private var lastLiveSrc = ""
     private var liveFails = 0
-    @Volatile private var wantFloat = false
+    @Volatile private var wantCopy = false
+    @Volatile private var wantTr = false
+    // ترجمة الصوت
+    private var audioOn = false
+    private var recognizer: SpeechRecognizer? = null
+    private var speechLang = "en-US"
+    private val speechList = listOf(
+        "en-US" to "English", "tr-TR" to "Türkçe", "fa-IR" to "فارسی",
+        "ar-IQ" to "عربي", "ko-KR" to "한국어", "hi-IN" to "हिन्दी"
+    )
+    private var audioSeq = 0
+    private var audioShown = 0
+    private var audioBusy = false
+    private var audioPending: String? = null
+    private var audioErrors = 0
+    private val cache = android.util.LruCache<String, String>(200)
 
     /** هل الدائرة فعلاً ظاهرة (مو بس محفوظة بالذاكرة)؟ */
     private fun floatAlive(): Boolean {
-        val v = floatView ?: return false
+        val v = floatView ?: floatView2 ?: return false
         return v.isAttachedToWindow || SystemClock.uptimeMillis() - floatAddedAt < 2000
     }
 
@@ -72,15 +90,17 @@ class ScreenshotService : AccessibilityService() {
         try {
             val fp = getSharedPreferences("float_prefs", Context.MODE_PRIVATE)
             tl = fp.getString("tl", "ar") ?: "ar"
-            wantFloat = fp.getBoolean("on", false)
-            if (wantFloat) showFloat()
+            speechLang = fp.getString("sl", "en-US") ?: "en-US"
+            wantCopy = fp.getBoolean("on", false)
+            wantTr = fp.getBoolean("tr_on", false)
+            if (wantCopy || wantTr) showFloat()
         } catch (e: Exception) {
         }
     }
 
     // كل ما تتبدل نافذة (تفتح برنامج) نتأكد الدائرة موجودة، وإذا النظام شالها نرجعها
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (wantFloat && !floatAlive()) showFloat()
+        if ((wantCopy || wantTr) && !floatAlive()) showFloat()
     }
 
     override fun onInterrupt() {}
@@ -101,6 +121,7 @@ class ScreenshotService : AccessibilityService() {
 
     private fun removeViews() {
         liveOn = false
+        stopRecognizer()
         try { livePanel?.let { wm?.removeView(it) } } catch (e: Exception) { }
         livePanel = null
         Ocr.release()
@@ -114,19 +135,31 @@ class ScreenshotService : AccessibilityService() {
 
     // ================= الزر العائم =================
 
+    /** يضيف/يشيل كل زر عائم حسب حالته، كل واحد مستقل عن الثاني */
     private fun showFloat() {
-        if (floatView != null || floatView2 != null) {
-            if (floatAlive()) return
-            // النظام أسقط النافذة: ننظّف ونعيد الإضافة
-            try { wm?.removeView(floatView) } catch (e: Exception) { }
-            try { wm?.removeView(floatView2) } catch (e: Exception) { }
-            floatView = null; floatView2 = null
-        }
         val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         wm = w
-        floatView = addFloat(w, "📄", 0xE61F6F8B.toInt(), dp(220)) { translateMode = false; togglePanel() }
-        floatView2 = addFloat(w, "🌐", 0xE6B3651F.toInt(), dp(284)) { translateMode = true; togglePanel() }
-        floatAddedAt = SystemClock.uptimeMillis()
+        if ((floatView != null || floatView2 != null) && !floatAlive()) {
+            // النظام أسقط النافذة: ننظّف ونعيد الإضافة
+            try { floatView?.let { w.removeView(it) } } catch (e: Exception) { }
+            try { floatView2?.let { w.removeView(it) } } catch (e: Exception) { }
+            floatView = null; floatView2 = null
+        }
+        if (wantCopy && floatView == null) {
+            floatView = addFloat(w, "📄", 0xE61F6F8B.toInt(), dp(220)) { translateMode = false; togglePanel() }
+            floatAddedAt = SystemClock.uptimeMillis()
+        } else if (!wantCopy) {
+            floatView?.let { try { w.removeView(it) } catch (e: Exception) { } }
+            floatView = null
+        }
+        if (wantTr && floatView2 == null) {
+            floatView2 = addFloat(w, "🌐", 0xE6B3651F.toInt(), dp(284)) { translateMode = true; togglePanel() }
+            floatAddedAt = SystemClock.uptimeMillis()
+        } else if (!wantTr) {
+            floatView2?.let { try { w.removeView(it) } catch (e: Exception) { } }
+            floatView2 = null
+        }
+        if (liveOn || audioOn) setFloatsVisible(false)
     }
 
     /** دائرة عائمة قابلة للسحب؛ الضغطة العادية تنفّذ onClick */
@@ -185,10 +218,6 @@ class ScreenshotService : AccessibilityService() {
         val vis = if (v) View.VISIBLE else View.INVISIBLE
         floatView?.visibility = vis
         floatView2?.visibility = vis
-    }
-
-    private fun hideFloat() {
-        removeViews()
     }
 
     // ================= وضع التحديد (مربع أو ضغطة على نص) =================
@@ -330,6 +359,7 @@ class ScreenshotService : AccessibilityService() {
     private fun startLive(box: RectF) {
         val w = wm ?: return
         stopLive(false)
+        cache.evictAll()
         liveOn = true
         liveBox = RectF(box)
         lastSmall = null; lastLiveSrc = ""; liveFails = 0
@@ -379,12 +409,13 @@ class ScreenshotService : AccessibilityService() {
             toast("تعذّر تشغيل الترجمة الحية")
             return
         }
-        ui.postDelayed({ liveTick() }, 300)
+        ui.postDelayed({ liveTick() }, 100)
     }
 
     private fun stopLive(notify: Boolean) {
-        val was = liveOn
+        val was = liveOn || audioOn
         liveOn = false
+        stopRecognizer()
         try { livePanel?.let { wm?.removeView(it) } } catch (e: Exception) { }
         livePanel = null; liveTv = null
         setFloatsVisible(true)
@@ -422,7 +453,7 @@ class ScreenshotService : AccessibilityService() {
             val small = smallSig(crop)
             val prev = lastSmall
             if (prev != null && sameSig(prev, small)) {
-                ui.postDelayed({ liveTick() }, 900)   // الصورة ما تغيّرت
+                ui.postDelayed({ liveTick() }, 350)   // الصورة ما تغيّرت
                 return@captureScreen
             }
             Thread {
@@ -430,18 +461,153 @@ class ScreenshotService : AccessibilityService() {
                 var tr: String? = null
                 try {
                     if (!Ocr.ready(this)) Ocr.download(this)
-                    src = Ocr.recognize(this, crop, keep = true)
-                    if (src.length >= 2 && src != lastLiveSrc) tr = Net.translate(src, tl)
+                    // الهدف عربي = المصدر لاتيني غالباً، فنقرأ إنجليزي فقط (أسرع بكثير)
+                    src = Ocr.recognize(this, crop, keep = true,
+                        langs = if (tl == "ar") "eng" else "ara+eng", fast = true)
+                    if (src.length >= 2 && src != lastLiveSrc) {
+                        val key = "$tl|$src"
+                        tr = cache.get(key) ?: Net.translate(src, tl).also { cache.put(key, it) }
+                    }
                 } catch (e: Throwable) {
                 }
                 ui.post {
                     if (!liveOn) return@post
                     if (tr != null) { lastLiveSrc = src; liveTv?.text = tr }
                     if (tr != null || src.length < 2 || src == lastLiveSrc) lastSmall = small
-                    ui.postDelayed({ liveTick() }, 600)
+                    ui.postDelayed({ liveTick() }, 250)
                 }
             }.start()
         }
+    }
+
+    // ================= ترجمة الصوت الحية (عبر المايكروفون) =================
+
+    private fun startAudio() {
+        val w = wm ?: return
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            toast("اسمح بالمايكروفون وبعدها اضغط 🎧 مرة ثانية")
+            startActivity(android.content.Intent(this, MicPermissionActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("التعرف على الصوت غير متوفر (حدّث تطبيق Google)"); return
+        }
+        stopLive(false)
+        audioOn = true
+        audioErrors = 0; audioPending = null; audioBusy = false
+        setFloatsVisible(false)
+        fun name() = speechList.firstOrNull { it.first == speechLang }?.second ?: speechLang
+        val tv = TextView(this).apply {
+            text = "🎧 أسمع (${name()})… شغّل الصوت على السماعة"
+            textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
+            maxLines = 4
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val stop = TextView(this).apply {
+            text = "⏹"; textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setOnClickListener { stopLive(true) }
+        }
+        val lang = TextView(this).apply {
+            text = name(); textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setOnClickListener {
+                val i = speechList.indexOfFirst { it.first == speechLang }
+                speechLang = speechList[(i + 1) % speechList.size].first
+                text = name()
+                getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putString("sl", speechLang).apply()
+                listen()
+            }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xE6101014.toInt()) }
+            addView(stop, LinearLayout.LayoutParams(dp(42), -1))
+            addView(tv, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(lang, LinearLayout.LayoutParams(dp(62), -1))
+        }
+        val lp = WindowManager.LayoutParams(
+            (realMetrics().widthPixels * 0.94f).toInt(), dp(110),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(48) }
+        try {
+            w.addView(row, lp)
+            livePanel = row; liveTv = tv
+        } catch (e: Exception) {
+            audioOn = false; setFloatsVisible(true); return
+        }
+        listen()
+    }
+
+    private fun stopRecognizer() {
+        audioOn = false
+        audioSeq++
+        try { recognizer?.destroy() } catch (e: Exception) { }
+        recognizer = null
+    }
+
+    private fun listen() {
+        if (!audioOn) return
+        try {
+            recognizer?.destroy()
+            val r = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = r
+            r.setRecognitionListener(object : RecognitionListener {
+                private fun heard(b: android.os.Bundle?) {
+                    val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!t.isNullOrBlank()) { audioErrors = 0; speechText(t) }
+                }
+                private fun again(ms: Long) {
+                    ui.postDelayed({ if (audioOn && recognizer === r) listen() }, ms)
+                }
+                override fun onPartialResults(p: android.os.Bundle?) = heard(p)
+                override fun onResults(res: android.os.Bundle?) { heard(res); again(50) }
+                override fun onError(error: Int) {
+                    when {
+                        error == 6 || error == 7 -> again(100)
+                        ++audioErrors < 5 -> again(700)
+                        else -> liveTv?.text = "تعذّر سماع الصوت (رمز $error). تأكد من الإنترنت واللغة"
+                    }
+                }
+                override fun onReadyForSpeech(p: android.os.Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(v: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onEvent(t: Int, p: android.os.Bundle?) {}
+            })
+            r.startListening(android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLang)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            })
+        } catch (e: Exception) {
+            liveTv?.text = "تعذّر تشغيل التعرف على الصوت"
+        }
+    }
+
+    /** طلب ترجمة واحد بكل مرة، وأحدث نص ينتظر دوره */
+    private fun speechText(t: String) {
+        if (audioBusy) { audioPending = t; return }
+        audioBusy = true
+        val seq = audioSeq
+        val target = tl
+        Thread {
+            val tr = try { Net.translate(t.takeLast(300), target) } catch (e: Exception) { null }
+            ui.post {
+                if (seq != audioSeq) return@post
+                audioBusy = false
+                if (!tr.isNullOrEmpty()) liveTv?.text = tr
+                val next = audioPending
+                audioPending = null
+                if (next != null && next != t) speechText(next)
+            }
+        }.start()
     }
 
     private fun openOverlay(entries: List<Entry>) {
@@ -493,6 +659,8 @@ class ScreenshotService : AccessibilityService() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(resultTv)
             addView(copyTr)
+            copyTr.text = "✕ إخفاء الترجمة"
+            copyTr.setOnClickListener { visibility = View.GONE }
         }
         root.addView(resultBox, FrameLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.BOTTOM
@@ -501,6 +669,7 @@ class ScreenshotService : AccessibilityService() {
         val showResult: (String) -> Unit = { t -> lastTr = t; resultTv.text = t; resultBox.visibility = View.VISIBLE }
 
         row1.addView(btn("✕ إغلاق", 0xFF55555C.toInt()) { closePanel() })
+        if (!translateMode) {
         row1.addView(btn("📋 الكل", 0xFF55555C.toInt()) {
             val all = entries.joinToString("\n\n") { it.text }
             if (all.isEmpty()) toast("ما لقيت نص بالشاشة") else { copy(all); closePanel() }
@@ -514,6 +683,7 @@ class ScreenshotService : AccessibilityService() {
                 else -> { copy(t); closePanel() }
             }
         })
+        } else {
         row2.addView(btn("🌐 ترجمة", 0xFF1F6F8B.toInt()) {
             val box = sv.boxRect()
             val t = if (box != null) sv.textInBox() else entries.joinToString("\n") { it.text }
@@ -532,9 +702,12 @@ class ScreenshotService : AccessibilityService() {
             langBtn.text = "→ " + (tlList.firstOrNull { it.first == tl }?.second ?: tl)
         }
         row2.addView(langBtn)
+        row2.addView(btn("🎧 ترجمة صوت", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
+        }
+        if (!translateMode) bar.removeView(row2)
         val hint = TextView(this).apply {
-            text = if (translateMode) "اضغط على أي نص لترجمته • أو ارسم مربع ثم 🌐 (صور) أو 🔴 (فيديو حي)"
-                else "اسحب لرسم مربع • اضغط على نص لنسخه • 🖼 قراءة الصور • 🌐 ترجمة"
+            text = if (translateMode) "اضغط على نص لترجمته • ارسم مربع ثم 🌐 أو 🔴 • 🎧 للصوت"
+                else "اسحب لرسم مربع • اضغط على نص لنسخه • 🖼 قراءة الصور"
             textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC1E1E22.toInt()) }
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -748,15 +921,23 @@ class ScreenshotService : AccessibilityService() {
             return s.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
         }
 
-        fun floatOn(): Boolean = instance?.floatAlive() == true
+        fun copyFloatOn(): Boolean = instance?.let { it.wantCopy && it.floatView != null } == true
+        fun trFloatOn(): Boolean = instance?.let { it.wantTr && it.floatView2 != null } == true
 
-        /** يظهر/يخفي الزر العائم ويتذكر الحالة */
-        fun setFloat(on: Boolean): Boolean {
+        /** يظهر/يخفي واحد من الزرين ويتذكر الحالة */
+        fun setFloat(translate: Boolean, on: Boolean): Boolean {
             val s = instance ?: return false
-            s.wantFloat = on
-            if (on) s.showFloat() else s.hideFloat()
+            if (translate) {
+                s.wantTr = on
+                if (!on) { s.stopLive(false); s.closePanel() }
+            } else {
+                s.wantCopy = on
+                if (!on) s.closePanel()
+            }
+            s.showFloat()
             try {
-                s.getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
+                s.getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit()
+                    .putBoolean(if (translate) "tr_on" else "on", on).apply()
             } catch (e: Exception) {
             }
             return true
