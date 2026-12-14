@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">كيبوردي</string>
-    <string name="screenshot_desc">تُستخدم فقط لتنفيذ لقطة الشاشة عند ضغط زر 📸 في الكيبورد. لا تقرأ أي محتوى.</string>
+    <string name="screenshot_desc">تُستخدم لتنفيذ لقطة الشاشة (زر 📸) ولقراءة نص الشاشة ونسخه (زر 📄) عند الضغط عليهما فقط. لا تُحفظ أو تُرسل أي بيانات.</string>
 </resources>
