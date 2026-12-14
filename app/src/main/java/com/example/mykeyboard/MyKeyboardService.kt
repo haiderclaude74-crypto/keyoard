@@ -122,7 +122,6 @@ class MyKeyboardService : InputMethodService() {
         const val P_CLIP = 4
         const val P_VOICE = 5
         const val P_ATTACH = 6
-        const val P_GRAB = 7
 
         const val TAB_EMOJI = 0
         const val TAB_SYM = 1
@@ -1037,7 +1036,6 @@ class MyKeyboardService : InputMethodService() {
             P_CLIP -> { captureClip(); content.addView(clipPanel()) }
             P_VOICE -> content.addView(voicePanel())
             P_ATTACH -> content.addView(attachPanel())
-            P_GRAB -> content.addView(grabPanel())
         }
     }
 
@@ -1070,7 +1068,7 @@ class MyKeyboardService : InputMethodService() {
             when (id) {
                 "set" -> row.addView(toolBtn("⚙", false, 1f) { openSettingsApp() })
                 "clip" -> row.addView(toolBtn("📋", panel == P_CLIP, 1f) { togglePanel(P_CLIP) })
-                "grab" -> row.addView(toolBtn("📄", panel == P_GRAB, 1f) { openGrab() })
+                "grab" -> row.addView(toolBtn("📄", ScreenshotService.floatOn(), 1f) { toggleGrabFloat() })
                 "font" -> row.addView(toolBtn("𝓐", panel == P_FONT || activeStyle != null, 1f) { togglePanel(P_FONT) })
                 "tr" -> row.addView(toolBtn(if (trAuto) "文A·" + trLang.uppercase() else "文A", trAuto || panel == P_TR, if (trAuto) 1.5f else 1f) {
                     togglePanel(P_TR)
@@ -1086,14 +1084,10 @@ class MyKeyboardService : InputMethodService() {
         return row
     }
 
-    // ================= نسخ نص من أي برنامج (تعليقات، منشورات...) =================
+    // ================= زر عائم لنسخ نص أي برنامج =================
 
-    private var grabbed: List<String> = emptyList()
-
-    private fun openGrab() {
-        if (panel == P_GRAB) { backToKeys(); return }
-        val svc = ScreenshotService.instance
-        if (svc == null) {
+    private fun toggleGrabFloat() {
+        if (ScreenshotService.instance == null) {
             toast("فعّل خدمة \"كيبوردي - لقطة الشاشة\" من إمكانية الوصول (تُستخدم أيضاً لنسخ النص)")
             try {
                 startActivity(
@@ -1104,73 +1098,10 @@ class MyKeyboardService : InputMethodService() {
             }
             return
         }
-        grabbed = svc.readScreenTexts()
-        togglePanel(P_GRAB)
-    }
-
-    private fun grabPanel(): View {
-        val box = panelBox()
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-        }
-        top.addView(pill("⌨ رجوع", 1f, pal.accent, 38, 13f) { backToKeys() })
-        top.addView(pill("🔄 تحديث", 1f, pal.key, 38, 13f) {
-            grabbed = ScreenshotService.instance?.readScreenTexts() ?: emptyList()
-            renderContent()
-        })
-        top.addView(pill("📋 نسخ الكل", 1f, pal.key, 38, 13f) {
-            if (grabbed.isNotEmpty()) copyText(grabbed.joinToString("\n\n"))
-        })
-        box.addView(top)
-        box.addView(label(
-            if (grabbed.isEmpty()) "ما لقيت نص بالشاشة. اسحب للتعليق/المنشور المطلوب واضغط 🔄 تحديث"
-            else "اضغط على النص لنسخه  •  📥 للصقه مباشرة بالحقل",
-            12f
-        ).apply { setPadding(dp(4), dp(2), dp(4), dp(2)) })
-
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        grabbed.forEach { t ->
-            val r = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_LTR
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val tv = TextView(this).apply {
-                text = t
-                textSize = 15f
-                maxLines = 4
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(pal.text)
-                background = rounded(pal.key)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
-                    setMargins(dp(2), dp(2), dp(2), dp(2))
-                }
-                setOnClickListener { fx(it); copyText(t) }
-                pressFx(this)
-            }
-            r.addView(tv)
-            r.addView(smallBtn("📥", 40, pal.key) {
-                currentInputConnection?.commitText(t, 1)
-                if (trActive()) trTyped(t)
-            })
-            list.addView(r)
-        }
-        box.addView(ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
-            addView(list)
-        })
-        return box
-    }
-
-    private fun copyText(t: String) {
-        try {
-            clipMgr?.setPrimaryClip(android.content.ClipData.newPlainText("text", t))
-            toast("تم النسخ ✔")
-        } catch (e: Exception) {
-            toast("تعذّر النسخ")
-        }
+        val on = !ScreenshotService.floatOn()
+        ScreenshotService.setFloat(on)
+        toast(if (on) "ظهر الزر العائم 📄 — اضغطه بأي برنامج لنسخ النص" else "انغلق الزر العائم")
+        renderAll()
     }
 
     /** يخفي الكيبورد ثم ينفّذ لقطة الشاشة (تُحفظ في المعرض). يحتاج تفعيل الخدمة مرة واحدة */
