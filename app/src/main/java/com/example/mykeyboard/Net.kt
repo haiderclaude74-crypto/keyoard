@@ -18,10 +18,10 @@ object Net {
     }
 
     /** ترجمة عبر نقطة Google Translate غير الرسمية (بدون مفتاح). */
-    fun translate(text: String, lang: String): String {
+    fun translate(text: String, lang: String, from: String = "auto"): String {
         val q = URLEncoder.encode(text.take(1500), "UTF-8")
         val url = "https://translate.googleapis.com/translate_a/single" +
-                "?client=gtx&sl=auto&tl=$lang&dt=t&q=$q"
+                "?client=gtx&sl=$from&tl=$lang&dt=t&q=$q"
         val segs = JSONArray(httpGet(url)).getJSONArray(0)
         val sb = StringBuilder()
         for (i in 0 until segs.length()) {

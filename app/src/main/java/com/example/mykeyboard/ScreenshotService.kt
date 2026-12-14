@@ -66,11 +66,22 @@ class ScreenshotService : AccessibilityService() {
     // ترجمة الصوت
     private var audioOn = false
     private var recognizer: SpeechRecognizer? = null
-    private var speechLang = "en-US"
-    private val speechList = listOf(
-        "en-US" to "English", "tr-TR" to "Türkçe", "fa-IR" to "فارسی",
-        "ar-IQ" to "عربي", "ko-KR" to "한국어", "hi-IN" to "हिन्दी"
+    // لغة المصدر: (الاسم، كود الترجمة، ملف قراءة الصور، كود الصوت)
+    private class Src(val name: String, val code: String, val ocr: String, val speech: String)
+    private val srcList = listOf(
+        Src("English", "en", "eng", "en-US"), Src("Türkçe", "tr", "tur", "tr-TR"),
+        Src("فارسی", "fa", "fas", "fa-IR"), Src("عربي", "ar", "ara+eng", "ar-IQ"),
+        Src("Русский", "ru", "rus", "ru-RU"), Src("Français", "fr", "fra", "fr-FR"),
+        Src("Español", "es", "spa", "es-ES"), Src("Deutsch", "de", "deu", "de-DE"),
+        Src("한국어", "ko", "kor", "ko-KR"), Src("中文", "zh-CN", "chi_sim", "zh-CN"),
+        Src("हिन्दी", "hi", "hin", "hi-IN")
     )
+    private var srcCode = "en"
+    private fun src() = srcList.firstOrNull { it.code == srcCode } ?: srcList[0]
+    private fun nextSrc() {
+        srcCode = srcList[(srcList.indexOf(src()) + 1) % srcList.size].code
+        getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putString("src", srcCode).apply()
+    }
     private var audioSeq = 0
     private var audioShown = 0
     private var audioBusy = false
@@ -90,7 +101,7 @@ class ScreenshotService : AccessibilityService() {
         try {
             val fp = getSharedPreferences("float_prefs", Context.MODE_PRIVATE)
             tl = fp.getString("tl", "ar") ?: "ar"
-            speechLang = fp.getString("sl", "en-US") ?: "en-US"
+            srcCode = fp.getString("src", "en") ?: "en"
             wantCopy = fp.getBoolean("on", false)
             wantTr = fp.getBoolean("tr_on", false)
             if (wantCopy || wantTr) showFloat()
@@ -326,6 +337,7 @@ class ScreenshotService : AccessibilityService() {
             return
         }
         ocrBusy = true
+        val from = src()
         toast("جاري الترجمة…")
         Thread {
             var tr = ""
@@ -333,11 +345,11 @@ class ScreenshotService : AccessibilityService() {
             try {
                 var src = nodeText ?: ""
                 if (src.isEmpty()) {
-                    if (!Ocr.ready(this)) {
+                    if (!Ocr.ready(this, from.ocr)) {
                         ui.post { toast("جاري تنزيل ملف اللغة (مرة وحدة، يحتاج انترنت)…") }
-                        Ocr.download(this)
+                        Ocr.download(this, from.ocr)
                     }
-                    src = Ocr.recognize(this, crop!!)
+                    src = Ocr.recognize(this, crop!!, langs = from.ocr)
                 }
                 if (src.isNotEmpty()) tr = Net.translate(src, tl)
             } catch (e: Throwable) {
@@ -363,7 +375,7 @@ class ScreenshotService : AccessibilityService() {
         liveOn = true
         liveBox = RectF(box)
         lastSmall = null; lastLiveSrc = ""; liveFails = 0
-        if (!Ocr.ready(this)) toast("جاري تنزيل ملف اللغة (مرة وحدة، يحتاج انترنت)…")
+        if (!Ocr.ready(this, src().ocr)) toast("جاري تنزيل ملف اللغة (مرة وحدة، يحتاج انترنت)…")
         setFloatsVisible(false)   // حتى ما تدخل بالقراءة
 
         val tv = TextView(this).apply {
@@ -456,17 +468,18 @@ class ScreenshotService : AccessibilityService() {
                 ui.postDelayed({ liveTick() }, 350)   // الصورة ما تغيّرت
                 return@captureScreen
             }
+            val from = src()
             Thread {
                 var src = ""
                 var tr: String? = null
                 try {
-                    if (!Ocr.ready(this)) Ocr.download(this)
-                    // الهدف عربي = المصدر لاتيني غالباً، فنقرأ إنجليزي فقط (أسرع بكثير)
+                    if (!Ocr.ready(this, from.ocr)) Ocr.download(this, from.ocr)
+                    // نقرأ لغة المصدر المختارة فقط (أسرع وأدق)
                     src = Ocr.recognize(this, crop, keep = true,
-                        langs = if (tl == "ar") "eng" else "ara+eng", fast = true)
+                        langs = from.ocr, fast = true)
                     if (src.length >= 2 && src != lastLiveSrc) {
-                        val key = "$tl|$src"
-                        tr = cache.get(key) ?: Net.translate(src, tl).also { cache.put(key, it) }
+                        val key = "${from.code}|$tl|$src"
+                        tr = cache.get(key) ?: Net.translate(src, tl, from.code).also { cache.put(key, it) }
                     }
                 } catch (e: Throwable) {
                 }
@@ -498,9 +511,8 @@ class ScreenshotService : AccessibilityService() {
         audioOn = true
         audioErrors = 0; audioPending = null; audioBusy = false
         setFloatsVisible(false)
-        fun name() = speechList.firstOrNull { it.first == speechLang }?.second ?: speechLang
         val tv = TextView(this).apply {
-            text = "🎧 أسمع (${name()})… شغّل الصوت على السماعة"
+            text = "🎧 أسمع (${src().name})… شغّل الصوت على السماعة"
             textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
             maxLines = 4
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -511,12 +523,11 @@ class ScreenshotService : AccessibilityService() {
             setOnClickListener { stopLive(true) }
         }
         val lang = TextView(this).apply {
-            text = name(); textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            text = src().name; textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
             setOnClickListener {
-                val i = speechList.indexOfFirst { it.first == speechLang }
-                speechLang = speechList[(i + 1) % speechList.size].first
-                text = name()
-                getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putString("sl", speechLang).apply()
+                nextSrc()
+                text = src().name
+                audioSeq++; audioBusy = false; audioPending = null
                 listen()
             }
         }
@@ -582,7 +593,7 @@ class ScreenshotService : AccessibilityService() {
             })
             r.startListening(android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, src().speech)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             })
@@ -597,8 +608,9 @@ class ScreenshotService : AccessibilityService() {
         audioBusy = true
         val seq = audioSeq
         val target = tl
+        val from = src().code
         Thread {
-            val tr = try { Net.translate(t.takeLast(300), target) } catch (e: Exception) { null }
+            val tr = try { Net.translate(t.takeLast(300), target, from) } catch (e: Exception) { null }
             ui.post {
                 if (seq != audioSeq) return@post
                 audioBusy = false
@@ -702,7 +714,12 @@ class ScreenshotService : AccessibilityService() {
             langBtn.text = "→ " + (tlList.firstOrNull { it.first == tl }?.second ?: tl)
         }
         row2.addView(langBtn)
-        row2.addView(btn("🎧 ترجمة صوت", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
+        val row3 = newRow()
+        bar.addView(row3)
+        lateinit var srcBtn: TextView
+        srcBtn = btn("من: " + src().name, 0xFF55555C.toInt()) { nextSrc(); srcBtn.text = "من: " + src().name }
+        row3.addView(srcBtn)
+        row3.addView(btn("🎧 ترجمة صوت", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
         }
         if (!translateMode) bar.removeView(row2)
         val hint = TextView(this).apply {

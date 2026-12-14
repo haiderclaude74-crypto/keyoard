@@ -14,21 +14,20 @@ import java.net.URL
 
 /** قراءة النص من الصور (عربي + إنجليزي) عبر Tesseract. ملفات اللغة تُنزَّل مرة وحدة. */
 object Ocr {
-    private val langs = listOf("ara", "eng")
     private const val BASE = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/"
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "tessdata")
 
-    fun ready(ctx: Context): Boolean =
-        langs.all { File(dir(ctx), "$it.traineddata").let { f -> f.exists() && f.length() > 500_000 } }
+    fun ready(ctx: Context, need: String = "ara+eng"): Boolean =
+        need.split("+").all { File(dir(ctx), "$it.traineddata").let { f -> f.exists() && f.length() > 100_000 } }
 
     /** ينزّل ملفات اللغة (يحتاج انترنت). يرمي استثناء إذا فشل. */
-    fun download(ctx: Context) {
+    fun download(ctx: Context, need: String = "ara+eng") {
         val d = dir(ctx)
         d.mkdirs()
-        for (l in langs) {
+        for (l in need.split("+")) {
             val out = File(d, "$l.traineddata")
-            if (out.exists() && out.length() > 500_000) continue
+            if (out.exists() && out.length() > 100_000) continue
             val tmp = File(d, "$l.part")
             val c = URL("$BASE$l.traineddata").openConnection() as HttpURLConnection
             c.connectTimeout = 15000
@@ -39,7 +38,7 @@ object Ocr {
             } finally {
                 c.disconnect()
             }
-            if (tmp.length() < 500_000) { tmp.delete(); throw RuntimeException("bad download") }
+            if (tmp.length() < 100_000) { tmp.delete(); throw RuntimeException("bad download") }
             tmp.renameTo(out)
         }
     }
