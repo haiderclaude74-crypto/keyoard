@@ -1100,7 +1100,7 @@ class MyKeyboardService : InputMethodService() {
         }
         val on = !ScreenshotService.floatOn()
         ScreenshotService.setFloat(on)
-        toast(if (on) "ظهر الزر العائم 📄 — اضغطه بأي برنامج لنسخ النص" else "انغلق الزر العائم")
+        toast(if (on) "ظهر الزر العائم 📄 — اضغطه بأي برنامج وحدد النص لنسخه" else "انغلق الزر العائم")
         renderAll()
     }
 
