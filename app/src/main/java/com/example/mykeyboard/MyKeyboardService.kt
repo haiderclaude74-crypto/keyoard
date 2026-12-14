@@ -1101,7 +1101,7 @@ class MyKeyboardService : InputMethodService() {
         val on = !ScreenshotService.floatOn()
         ScreenshotService.setFloat(on)
         toast(if (on) "ظهر الزر العائم 📄 — اضغطه بأي برنامج وحدد النص لنسخه" else "انغلق الزر العائم")
-        renderAll()
+        ui.postDelayed({ renderAll() }, 300)
     }
 
     /** يخفي الكيبورد ثم ينفّذ لقطة الشاشة (تُحفظ في المعرض). يحتاج تفعيل الخدمة مرة واحدة */

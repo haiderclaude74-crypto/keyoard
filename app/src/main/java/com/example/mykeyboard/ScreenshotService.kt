@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.SystemClock
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -32,17 +33,29 @@ class ScreenshotService : AccessibilityService() {
     private var wm: WindowManager? = null
     private var floatView: TextView? = null
     private var panelView: View? = null
+    private var floatAddedAt = 0L
+    @Volatile private var wantFloat = false
+
+    /** هل الدائرة فعلاً ظاهرة (مو بس محفوظة بالذاكرة)؟ */
+    private fun floatAlive(): Boolean {
+        val v = floatView ?: return false
+        return v.isAttachedToWindow || SystemClock.uptimeMillis() - floatAddedAt < 2000
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         try {
-            if (getSharedPreferences("float_prefs", Context.MODE_PRIVATE).getBoolean("on", false)) showFloat()
+            wantFloat = getSharedPreferences("float_prefs", Context.MODE_PRIVATE).getBoolean("on", false)
+            if (wantFloat) showFloat()
         } catch (e: Exception) {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // كل ما تتبدل نافذة (تفتح برنامج) نتأكد الدائرة موجودة، وإذا النظام شالها نرجعها
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (wantFloat && !floatAlive()) showFloat()
+    }
 
     override fun onInterrupt() {}
 
@@ -70,7 +83,12 @@ class ScreenshotService : AccessibilityService() {
     // ================= الزر العائم =================
 
     private fun showFloat() {
-        if (floatView != null) return
+        if (floatView != null) {
+            if (floatAlive()) return
+            // النظام أسقط النافذة: ننظّف ونعيد الإضافة
+            try { wm?.removeView(floatView) } catch (e: Exception) { }
+            floatView = null
+        }
         val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         wm = w
         val tv = TextView(this).apply {
@@ -118,8 +136,9 @@ class ScreenshotService : AccessibilityService() {
         try {
             w.addView(tv, lp)
             floatView = tv
+            floatAddedAt = SystemClock.uptimeMillis()
         } catch (e: Exception) {
-            Toast.makeText(this, "تعذّر إظهار الزر العائم", Toast.LENGTH_SHORT).show()
+            floatView = null
         }
     }
 
@@ -375,11 +394,12 @@ class ScreenshotService : AccessibilityService() {
             return s.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
         }
 
-        fun floatOn(): Boolean = instance?.floatView != null
+        fun floatOn(): Boolean = instance?.floatAlive() == true
 
         /** يظهر/يخفي الزر العائم ويتذكر الحالة */
         fun setFloat(on: Boolean): Boolean {
             val s = instance ?: return false
+            s.wantFloat = on
             if (on) s.showFloat() else s.hideFloat()
             try {
                 s.getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
