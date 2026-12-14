@@ -632,8 +632,8 @@ class ScreenshotService : AccessibilityService() {
         fun btn(label: String, bg: Int, click: () -> Unit) = TextView(this).apply {
             text = label; textSize = 13f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(bg) }
-            layoutParams = LinearLayout.LayoutParams(dp(150), dp(42)).apply { topMargin = dp(4) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg); setStroke(dp(1), 0x66FFFFFF) }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { topMargin = dp(4) }
             setOnClickListener { click() }
         }
         // أزرار عمودية تنبثق من الزر العائم
@@ -671,14 +671,14 @@ class ScreenshotService : AccessibilityService() {
         })
         val showResult: (String) -> Unit = { t -> lastTr = t; resultTv.text = t; resultBox.visibility = View.VISIBLE; resultBox.bringToFront() }
 
-        row1.addView(btn("✕ إغلاق", 0xFF55555C.toInt()) { closePanel() })
+        row1.addView(btn("✕", 0xFF55555C.toInt()) { closePanel() })
         if (!translateMode) {
-        row1.addView(btn("📋 الكل", 0xFF55555C.toInt()) {
+        row1.addView(btn("📋", 0xFF55555C.toInt()) {
             val all = entries.joinToString("\n\n") { it.text }
             if (all.isEmpty()) toast("ما لقيت نص بالشاشة") else { copy(all); closePanel() }
         })
-        row1.addView(btn("🖼 صورة", 0xFF55555C.toInt()) { runOcr(sv.boxRect()) })
-        row1.addView(btn("✔ نسخ المربع", 0xFF1F6F8B.toInt()) {
+        row1.addView(btn("🖼", 0xFF55555C.toInt()) { runOcr(sv.boxRect()) })
+        row1.addView(btn("✔", 0xFF1F6F8B.toInt()) {
             val t = sv.textInBox()
             when {
                 t == null -> toast("ارسم مربع أولاً: اسحب بإصبعك على الشاشة")
@@ -687,33 +687,33 @@ class ScreenshotService : AccessibilityService() {
             }
         })
         } else {
-        row2.addView(btn("🌐 ترجمة", 0xFF1F6F8B.toInt()) {
+        row2.addView(btn("🌐", 0xFF1F6F8B.toInt()) {
             val box = sv.boxRect()
             val t = if (box != null) sv.textInBox() else entries.joinToString("\n") { it.text }
             translateAsync(t, box, showResult)
         })
-        row2.addView(btn("🔴 ترجمة حية", 0xFFB3261E.toInt()) {
+        row2.addView(btn("🔴", 0xFFB3261E.toInt()) {
             val box = sv.boxRect()
             if (box == null) toast("ارسم مربع حول الكلام المطلوب ترجمته (مثلاً ترجمة الفيديو)")
             else { closePanel(); startLive(box) }
         })
         lateinit var langBtn: TextView
-        langBtn = btn("→ " + (tlList.firstOrNull { it.first == tl }?.second ?: tl), 0xFF55555C.toInt()) {
+        langBtn = btn("→" + tl.uppercase(), 0xFF55555C.toInt()) {
             val i = tlList.indexOfFirst { it.first == tl }
             tl = tlList[(i + 1) % tlList.size].first
             try { getSharedPreferences("float_prefs", Context.MODE_PRIVATE).edit().putString("tl", tl).apply() } catch (e: Exception) { }
-            langBtn.text = "→ " + (tlList.firstOrNull { it.first == tl }?.second ?: tl)
+            langBtn.text = "→" + tl.uppercase(); toast("الترجمة إلى: " + (tlList.firstOrNull { it.first == tl }?.second ?: tl))
         }
         row2.addView(langBtn)
         val row3 = bar
         lateinit var srcBtn: TextView
-        srcBtn = btn("من: " + src().name, 0xFF55555C.toInt()) { nextSrc(); srcBtn.text = "من: " + src().name }
+        srcBtn = btn(src().code.take(2).uppercase(), 0xFF55555C.toInt()) { nextSrc(); srcBtn.text = src().code.take(2).uppercase(); toast("لغة المصدر: " + src().name) }
         row3.addView(srcBtn)
-        row3.addView(btn("🎧 ترجمة صوت", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
+        row3.addView(btn("🎧", 0xFF6A3FB5.toInt()) { closePanel(); startAudio() })
         }
         val hint = TextView(this).apply {
-            text = if (translateMode) "اضغط على نص لترجمته • ارسم مربع ثم 🌐 أو 🔴 • 🎧 للصوت"
-                else "اسحب لرسم مربع • اضغط على نص لنسخه • 🖼 قراءة الصور"
+            text = if (translateMode) "🌐 ترجمة • 🔴 حية • 🎧 صوت • →AR الهدف • EN المصدر"
+                else "📋 الكل • 🖼 من صورة • ✔ المربع • أو اضغط على نص"
             textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC1E1E22.toInt()) }
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -731,10 +731,11 @@ class ScreenshotService : AccessibilityService() {
         anchor?.getLocationOnScreen(at)
         val dm = realMetrics()
         val count = bar.childCount
-        val menuH = count * dp(46)
+        val menuH = count * dp(44)
         val below = at[1] + dp(54) + menuH <= dm.heightPixels - dp(24)
         val menuY = if (below) at[1] + dp(50) else (at[1] - menuH - dp(6)).coerceAtLeast(dp(24))
-        val menuX = at[0].coerceIn(dp(4), (dm.widthPixels - dp(154)).coerceAtLeast(dp(4)))
+        val menuX = (at[0] + dp(5)).coerceIn(dp(4), (dm.widthPixels - dp(44)).coerceAtLeast(dp(4)))
+        bar.clipChildren = false; root.clipChildren = false
         root.addView(bar, FrameLayout.LayoutParams(-2, -2).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             leftMargin = menuX; topMargin = menuY
@@ -744,8 +745,8 @@ class ScreenshotService : AccessibilityService() {
             val v = bar.getChildAt(i)
             val step = if (below) i else count - 1 - i
             v.alpha = 0f; v.scaleX = 0.3f; v.scaleY = 0.3f
-            v.pivotX = dp(25).toFloat()
-            v.translationY = (if (below) -1 else 1) * (step + 1) * dp(46).toFloat()
+            v.pivotX = dp(20).toFloat()
+            v.translationY = (if (below) -1 else 1) * (step + 1) * dp(44).toFloat()
             v.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
                 .setStartDelay(step * 25L).setDuration(180).start()
         }
