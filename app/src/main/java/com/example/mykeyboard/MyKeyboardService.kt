@@ -122,6 +122,7 @@ class MyKeyboardService : InputMethodService() {
         const val P_CLIP = 4
         const val P_VOICE = 5
         const val P_ATTACH = 6
+        const val P_VAULT = 7
 
         const val TAB_EMOJI = 0
         const val TAB_SYM = 1
@@ -173,7 +174,7 @@ class MyKeyboardService : InputMethodService() {
     private var fontScale = 1f
     private var sugOn = true
     private var hapticOn = true
-    private val toolIds = listOf("set", "clip", "num", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach", "vault", "rec")
     private val toolOrder = toolIds.toMutableList()
     private val hiddenTools = HashSet<String>()
     private val hiddenKeys = HashSet<String>()
@@ -367,7 +368,7 @@ class MyKeyboardService : InputMethodService() {
         "Dvorak" to listOf("pyfgcrl", "aoeuidhtns", "qjkxbmwvz"),
         "Colemak" to listOf("qwfpgjluy", "arstdhneio", "zxcvbkm")
     )
-    private val symRows = listOf("1234567890", "@#$%&-+()/", "!?:;'\"*=_~")
+    private val symRows = listOf("£€°•[]{}<>", "@#$%&-+()/", "!?:;'\"*=_~")
 
     // ================= دورة الحياة =================
 
@@ -387,9 +388,13 @@ class MyKeyboardService : InputMethodService() {
         } catch (e: Exception) {
         }
         cleanCache()
+        ScreenRecordService.onChange = {
+            ui.post { try { if (::root.isInitialized) renderAll() } catch (e: Exception) { } }
+        }
     }
 
     override fun onDestroy() {
+        ScreenRecordService.onChange = null
         try { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) } catch (e: Exception) { }
         try { clipMgr?.removePrimaryClipChangedListener(clipListener) } catch (e: Exception) { }
         stopVoice()
@@ -467,6 +472,7 @@ class MyKeyboardService : InputMethodService() {
     /** يرجّع الكيبورد للأحرف: يُغلق أي لوحة (سمايلات، ترجمة، ضبط...) عند إخفاء الكيبورد */
     private fun resetPanels() {
         needsRender = true
+        vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null; pinMsg = ""
         stopVoice()
         panel = P_KEYS
         // لوحة الأرقام/الرموز (سامسونج) ترجع للأحرف
@@ -793,6 +799,11 @@ class MyKeyboardService : InputMethodService() {
                 }
                 prefs.edit().putBoolean("mig7", true).apply()
             }
+            // ترحيل: صف الرموز الجديد (بدل الأرقام) - نعيد بناء تخطيط الرموز المحفوظ
+            if (!prefs.getBoolean("mig13", false)) {
+                layouts.keys.removeAll { it % 1000 >= 300 }
+                prefs.edit().putBoolean("mig13", true).apply()
+            }
             // ترحيل: رجوع زر السمايل بلوحة الأحرف (الاستبدال بـ123 يصير فقط داخل الرموز)
             if (!prefs.getBoolean("mig12", false)) {
                 layouts.forEach { (k, rows) ->
@@ -1048,11 +1059,14 @@ class MyKeyboardService : InputMethodService() {
             P_CLIP -> { captureClip(); content.addView(clipPanel()) }
             P_VOICE -> content.addView(voicePanel())
             P_ATTACH -> content.addView(attachPanel())
+            P_VAULT -> content.addView(vaultPanel())
         }
     }
 
     private fun togglePanel(p: Int) {
         panel = if (panel == p) P_KEYS else p
+        vaultAdd = false; vaultSelect = false; vaultSel.clear(); vaultConfirmDel = false
+        if (panel != P_VAULT) { vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null }
         showSettings = false
         editMode = false
         selId = null
@@ -1061,6 +1075,7 @@ class MyKeyboardService : InputMethodService() {
     }
 
     private fun backToKeys() {
+        vaultUnlocked = false
         panel = P_KEYS
         kbBuf.setLength(0)
         showSettings = false
@@ -1088,6 +1103,8 @@ class MyKeyboardService : InputMethodService() {
                 "mic" -> row.addView(toolBtn("🎤", panel == P_VOICE, 1f) { togglePanel(P_VOICE) })
                 "shot" -> row.addView(toolBtn("📸", false, 1f) { takeScreenshot() })
                 "attach" -> row.addView(toolBtn("📎", panel == P_ATTACH, 1f) { togglePanel(P_ATTACH) })
+                "vault" -> row.addView(toolBtn("🔒", panel == P_VAULT, 1f) { togglePanel(P_VAULT) })
+                "rec" -> row.addView(toolBtn(if (ScreenRecordService.running) "⏹" else "🔴", ScreenRecordService.running, 1f) { toggleRecord() })
             }
         }
         if (panel != P_KEYS || showSettings) {
@@ -1142,10 +1159,26 @@ class MyKeyboardService : InputMethodService() {
         }, 600)
     }
 
+    /** زر تسجيل الشاشة: ضغطة تبدأ (بعد موافقة النظام)، وضغطة ثانية (⏹) توقف وتحفظ بالمعرض */
+    private fun toggleRecord() {
+        if (ScreenRecordService.running) {
+            ScreenRecordService.stop()
+            return
+        }
+        requestHideSelf(0)
+        ui.postDelayed({
+            try {
+                startActivity(Intent(this, ScreenRecordActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                toast("تعذّر بدء تسجيل الشاشة")
+            }
+        }, 400)
+    }
+
     private fun toolOrderRow(): View {
         val icons = mapOf(
             "set" to "⚙", "clip" to "📋", "num" to "123", "font" to "𝓐",
-            "tr" to "文A", "mic" to "🎤", "shot" to "📸", "attach" to "📎"
+            "tr" to "文A", "mic" to "🎤", "shot" to "📸", "attach" to "📎", "vault" to "🔒", "rec" to "🔴"
         )
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4088,6 +4121,422 @@ class MyKeyboardService : InputMethodService() {
         }
     }
 
+
+    // ================= خزنة الصور (إخفاء الصور من الاستوديو) =================
+
+    private var vaultAdd = false            // false = عرض المخفية، true = اختيار صور من الاستوديو لإخفائها
+    private var vaultSelect = false         // وضع التحديد داخل الخزنة
+    private var vaultConfirmDel = false
+    private val vaultSel = HashSet<String>() // أسماء ملفات الخزنة، أو روابط الصور بوضع الإخفاء
+
+
+    // ---- قفل الخزنة بالرمز (الرمز يتخزن مشفّر SHA-256 + salt بملف منفصل ما ينمسح بإعادة الضبط) ----
+    private val vaultPrefs by lazy { getSharedPreferences("vault", MODE_PRIVATE) }
+    private var vaultUnlocked = false
+    private var vaultSettingPin = false
+    private val pinBuf = StringBuilder()
+    private var pinFirst: String? = null
+    private var pinMsg = ""
+
+    private fun pinHash(pin: String, salt: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest((salt + pin).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    private fun hasVaultPin() = vaultPrefs.getString("h", null) != null
+
+    private fun saveVaultPin(pin: String) {
+        val salt = java.util.UUID.randomUUID().toString()
+        vaultPrefs.edit().putString("s", salt).putString("h", pinHash(pin, salt))
+            .putInt("fails", 0).putLong("lock", 0L).apply()
+    }
+
+    private fun checkVaultPin(pin: String): Boolean {
+        val h = vaultPrefs.getString("h", null) ?: return false
+        return pinHash(pin, vaultPrefs.getString("s", "") ?: "") == h
+    }
+
+    private fun pinPanel(): View {
+        val box = panelBox()
+        val setMode = !hasVaultPin() || vaultSettingPin
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (vaultSettingPin && hasVaultPin()) {
+            top.addView(pill("✖ إلغاء", 1f, pal.key, 38, 13f) {
+                vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; renderContent()
+            })
+        } else {
+            top.addView(pill("⌨ رجوع", 1f, pal.accent, 38, 13f) {
+                vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; backToKeys()
+            })
+        }
+        top.addView(label("🔐 خزنة الصور", 14f, pal.text).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 2f)
+        })
+        top.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        box.addView(top)
+
+        val title = label(
+            when {
+                setMode && pinFirst == null -> "اختار رمز جديد (4 إلى 8 أرقام)"
+                setMode -> "أعد كتابة الرمز للتأكيد"
+                else -> "اكتب رمز الخزنة"
+            }, 14f, pal.text
+        ).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            setPadding(0, dp(2), 0, dp(0))
+        }
+        val dots = label("", 22f, pal.text).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+        }
+        val msg = label(
+            if (pinMsg.isNotEmpty()) pinMsg
+            else if (setMode && pinFirst == null) "⚠ إذا نسيت الرمز ما تكدر ترجع الصور المخفية" else "",
+            11f
+        ).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+        }
+        box.addView(title)
+        box.addView(dots)
+        box.addView(msg)
+        fun refresh() { dots.text = if (pinBuf.isEmpty()) "·" else List(pinBuf.length) { "●" }.joinToString("  ") }
+        refresh()
+
+        fun submit() {
+            val pin = pinBuf.toString()
+            if (pin.length < 4) { msg.text = "الرمز لازم 4 أرقام على الأقل"; return }
+            if (setMode) {
+                if (pinFirst == null) {
+                    pinFirst = pin; pinBuf.setLength(0); pinMsg = ""; renderContent()
+                } else if (pinFirst == pin) {
+                    saveVaultPin(pin)
+                    pinFirst = null; pinBuf.setLength(0); pinMsg = ""
+                    vaultSettingPin = false; vaultUnlocked = true
+                    renderContent()
+                } else {
+                    pinFirst = null; pinBuf.setLength(0); pinMsg = "الرمزين مو متطابقين، جرّب من جديد"
+                    renderContent()
+                }
+                return
+            }
+            val now = System.currentTimeMillis()
+            val lock = vaultPrefs.getLong("lock", 0L)
+            if (now < lock) {
+                pinBuf.setLength(0); refresh()
+                msg.text = "مقفول مؤقتاً، حاول بعد ${(lock - now) / 1000 + 1} ثانية"
+                return
+            }
+            if (checkVaultPin(pin)) {
+                vaultPrefs.edit().putInt("fails", 0).putLong("lock", 0L).apply()
+                pinBuf.setLength(0); pinMsg = ""; vaultUnlocked = true
+                renderContent()
+            } else {
+                val f = vaultPrefs.getInt("fails", 0) + 1
+                val ed = vaultPrefs.edit().putInt("fails", f)
+                if (f >= 5) {
+                    val secs = 30L * minOf(f - 4, 20)
+                    ed.putLong("lock", now + secs * 1000)
+                    msg.text = "رمز غلط $f مرات، انتظر $secs ثانية"
+                } else {
+                    msg.text = "رمز غلط ($f/5)"
+                }
+                ed.apply()
+                pinBuf.setLength(0); refresh()
+            }
+        }
+
+        fun padRow(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { r ->
+            val lr = padRow()
+            r.forEach { d ->
+                lr.addView(pill(d, 1f, pal.key, 42, 18f) {
+                    if (pinBuf.length < 8) { pinBuf.append(d); refresh() }
+                })
+            }
+            box.addView(lr)
+        }
+        val last = padRow()
+        last.addView(pill("⌫", 1f, pal.key, 42, 18f) {
+            if (pinBuf.isNotEmpty()) pinBuf.setLength(pinBuf.length - 1)
+            refresh()
+        })
+        last.addView(pill("0", 1f, pal.key, 42, 18f) {
+            if (pinBuf.length < 8) { pinBuf.append("0"); refresh() }
+        })
+        last.addView(pill("✔", 1f, pal.accent, 42, 18f) { submit() })
+        box.addView(last)
+        return box
+    }
+
+    private fun vaultFiles(): List<File> =
+        (vaultDir(this).listFiles() ?: emptyArray<File>()).filter { it.isFile }.sortedByDescending { it.lastModified() }
+
+    private fun vaultMime(f: File) = when (f.extension.lowercase()) {
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    private fun decodeFileThumb(f: File, size: Int): Bitmap? = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        var sample = 1
+        while (o.outWidth / (sample * 2) >= size && o.outHeight / (sample * 2) >= size) sample *= 2
+        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    } catch (e: Exception) {
+        null
+    }
+
+    /** يرجّع الصورة من الخزنة للاستوديو (Pictures/MyKeyboard). يحتاج أندرويد 10 أو أحدث */
+    private fun restoreToGallery(f: File): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return false
+        return try {
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "IMG_${System.currentTimeMillis()}_${f.nameWithoutExtension.takeLast(4)}.${f.extension}")
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, vaultMime(f))
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MyKeyboard")
+                put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val u = contentResolver.insert(base, cv) ?: return false
+            val ok = contentResolver.openOutputStream(u)?.use { o ->
+                f.inputStream().use { it.copyTo(o) }
+                true
+            } ?: false
+            if (!ok) return false
+            cv.clear()
+            cv.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+            contentResolver.update(u, cv, null, null)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun vaultPanel(): View {
+        if (!vaultUnlocked || vaultSettingPin) return pinPanel()
+        val box = panelBox()
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(pill("⌨ رجوع", 1f, pal.accent, 38, 13f) { backToKeys() })
+        top.addView(label("🔒 خزنة الصور", 14f, pal.text).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 2f)
+        })
+        top.addView(pill("🔄 تحديث", 1f, pal.key, 38, 13f) { renderContent() })
+        box.addView(top)
+
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        tabs.addView(pill("🖼 المخفية", 1f, if (!vaultAdd) pal.accent else pal.key, 38, 13f) {
+            vaultAdd = false; vaultSelect = false; vaultSel.clear(); vaultConfirmDel = false; renderContent()
+        })
+        tabs.addView(pill("➕ إخفاء صور", 1f, if (vaultAdd) pal.accent else pal.key, 38, 13f) {
+            vaultAdd = true; vaultSelect = false; vaultSel.clear(); vaultConfirmDel = false; renderContent()
+        })
+        tabs.addView(pill("🔑 الرمز", 0.8f, pal.key, 38, 12f) {
+            vaultSettingPin = true; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; renderContent()
+        })
+        box.addView(tabs)
+
+        val status = label(
+            if (vaultAdd) "حدد الصور اللي تريد تخفيها من الاستوديو" else "اضغط على الصورة لإرسالها",
+            12f
+        ).apply { setPadding(dp(4), dp(2), dp(4), dp(2)) }
+
+        val cols = 4
+        val cell = (resources.displayMetrics.widthPixels - dp(8)) / cols - dp(4)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun mark(iv: ImageView, sel: Boolean) {
+            val pd = if (sel) dp(5) else 0
+            iv.setPadding(pd, pd, pd, pd)
+            iv.background = rounded(if (sel) pal.accent else pal.key, 6)
+        }
+
+        fun newCell(): ImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(pal.key, 6)
+            layoutParams = LinearLayout.LayoutParams(0, cell, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
+        }
+
+        if (vaultAdd) {
+            if (!hasMediaPerm()) {
+                box.addView(label("لازم تسمح للكيبورد بالوصول للصور حتى تظهر هنا", 13f).apply {
+                    setPadding(dp(8), dp(10), dp(8), dp(6))
+                })
+                box.addView(pill("السماح بالوصول للصور", 1f, pal.accent, 46, 15f) {
+                    try {
+                        startActivity(Intent(this, MediaPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                    }
+                })
+                box.addView(label("بعد ما تسمح، اضغط 🔄 تحديث", 12f).apply { setPadding(dp(8), dp(6), dp(8), dp(2)) })
+                return box
+            }
+            val hideBtn = pill("🔒 إخفاء المحدد (0)", 1f, pal.key, 40, 14f) {
+                if (vaultSel.isEmpty()) { status.text = "حدد صورة وحدة على الأقل"; return@pill }
+                val list = ArrayList<Uri>(vaultSel.map { Uri.parse(it) })
+                try {
+                    startActivity(
+                        Intent(this, VaultActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            .putParcelableArrayListExtra("uris", list)
+                    )
+                    vaultSel.clear()
+                    status.text = "جاري النقل… بعدها اضغط 🔄 تحديث"
+                } catch (e: Exception) {
+                    status.text = "تعذّر فتح شاشة الإخفاء"
+                }
+            }
+            box.addView(hideBtn)
+            box.addView(status)
+            box.addView(ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+                addView(grid)
+            })
+            io.execute {
+                val items = queryImages(120)
+                ui.post {
+                    if (panel != P_VAULT || !vaultAdd) return@post
+                    if (items.isEmpty()) status.text = "ما لقيت صور بالاستوديو"
+                    items.chunked(cols).forEach { rowItems ->
+                        val r = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutDirection = View.LAYOUT_DIRECTION_LTR
+                        }
+                        rowItems.forEach { (uri, _) ->
+                            val iv = newCell()
+                            iv.setOnClickListener {
+                                fx(it)
+                                val k = uri.toString()
+                                if (!vaultSel.remove(k)) vaultSel.add(k)
+                                mark(iv, k in vaultSel)
+                                hideBtn.text = "🔒 إخفاء المحدد (${vaultSel.size})"
+                            }
+                            r.addView(iv)
+                            io.execute {
+                                val bm = decodeThumb(uri, cell)
+                                if (bm != null) ui.post { iv.setImageBitmap(bm) }
+                            }
+                        }
+                        grid.addView(r)
+                    }
+                }
+            }
+            return box
+        }
+
+        // ---- عرض الصور المخفية ----
+        val files = vaultFiles()
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        val restoreBtn = pill("↩ استرجاع (0)", 1f, pal.key, 38, 12f) {}
+        val delBtn = pill("🗑 حذف (0)", 1f, pal.key, 38, 12f) {}
+        fun refreshCounts() {
+            restoreBtn.text = "↩ استرجاع (${vaultSel.size})"
+            delBtn.text = "🗑 حذف (${vaultSel.size})"
+            vaultConfirmDel = false
+        }
+        val selBtn = pill(if (vaultSelect) "✖ إلغاء" else "✔ تحديد", 1f, if (vaultSelect) pal.accent else pal.key, 38, 12f) {
+            vaultSelect = !vaultSelect; vaultSel.clear(); vaultConfirmDel = false; renderContent()
+        }
+        actions.addView(selBtn)
+        if (vaultSelect) {
+            actions.addView(restoreBtn)
+            actions.addView(delBtn)
+            restoreBtn.setOnClickListener {
+                if (vaultSel.isEmpty()) { status.text = "حدد صور أول"; return@setOnClickListener }
+                if (Build.VERSION.SDK_INT < 29) { status.text = "الاسترجاع للاستوديو يحتاج أندرويد 10 أو أحدث"; return@setOnClickListener }
+                val names = vaultSel.toList()
+                status.text = "جاري الاسترجاع…"
+                io.execute {
+                    var n = 0
+                    names.forEach { nm ->
+                        val f = File(vaultDir(this), nm)
+                        if (f.exists() && restoreToGallery(f)) { f.delete(); n++ }
+                    }
+                    ui.post {
+                        vaultSel.clear()
+                        toast("↩ رجعت $n صورة للاستوديو (Pictures/MyKeyboard)")
+                        if (panel == P_VAULT) renderContent()
+                    }
+                }
+            }
+            delBtn.setOnClickListener {
+                if (vaultSel.isEmpty()) { status.text = "حدد صور أول"; return@setOnClickListener }
+                if (!vaultConfirmDel) {
+                    vaultConfirmDel = true
+                    delBtn.text = "⚠ تأكيد الحذف؟"
+                    status.text = "الحذف نهائي وما ينرجّع. اضغط مرة ثانية للتأكيد"
+                    return@setOnClickListener
+                }
+                vaultSel.toList().forEach { File(vaultDir(this), it).delete() }
+                vaultSel.clear(); vaultConfirmDel = false
+                renderContent()
+            }
+        }
+        box.addView(actions)
+        box.addView(status)
+        box.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+            addView(grid)
+        })
+        if (files.isEmpty()) {
+            status.text = "الخزنة فاضية. من تبويب ➕ إخفاء صور اختار صور تنخفي"
+        }
+        files.chunked(cols).forEach { rowItems ->
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            rowItems.forEach { f ->
+                val iv = newCell()
+                iv.setOnClickListener {
+                    fx(it)
+                    if (vaultSelect) {
+                        if (!vaultSel.remove(f.name)) vaultSel.add(f.name)
+                        mark(iv, f.name in vaultSel)
+                        refreshCounts()
+                    } else {
+                        status.text = "جاري الإرسال…"
+                        sendImage(Uri.fromFile(f), vaultMime(f)) { msg -> status.text = msg }
+                    }
+                }
+                r.addView(iv)
+                io.execute {
+                    val bm = decodeFileThumb(f, cell)
+                    if (bm != null) ui.post { iv.setImageBitmap(bm) }
+                }
+            }
+            // نكمل الصف بخانات فاضية حتى تبقى الأحجام متساوية
+            repeat(cols - rowItems.size) {
+                r.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, cell, 1f) })
+            }
+            grid.addView(r)
+        }
+        return box
+    }
+
     private fun loadGifs(q: String, fromField: Boolean = false) {
         val key = giphyKey()
         if (key.isEmpty()) return
@@ -4229,10 +4678,10 @@ class SettingsActivity : Activity() {
     private val subCol = 0xFF6B6B70.toInt()
     private val chipCol = 0xFFE9E9EE.toInt()
 
-    private val toolIds = listOf("set", "clip", "num", "font", "tr", "mic", "shot", "attach")
+    private val toolIds = listOf("set", "clip", "font", "tr", "mic", "shot", "attach", "vault", "rec")
     private val toolNames = mapOf(
         "set" to "⚙ الضبط", "clip" to "📋 الحافظة", "num" to "123 الأرقام", "font" to "𝓐 الخطوط", "tr" to "文A ترجمة",
-        "mic" to "🎤 صوت", "shot" to "📸 لقطة شاشة", "attach" to "📎 مرفق"
+        "mic" to "🎤 صوت", "shot" to "📸 لقطة شاشة", "attach" to "📎 مرفق", "vault" to "🔒 خزنة الصور", "rec" to "🔴 تسجيل الشاشة"
     )
     private val arNames = listOf("قياسي", "أبجدي", "أبجد هوز", "عراقي", "مبسط", "سامسونج", "آيفون")
     private val enNames = listOf("QWERTY", "AZERTY", "QWERTZ", "ABC", "Dvorak", "Colemak")
