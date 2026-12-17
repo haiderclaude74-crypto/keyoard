@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mykeyboard"
         minSdk = 21
         targetSdk = 34
-        versionCode = 27
-        versionName = "27"
+        versionCode = 30
+        versionName = "30"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
