@@ -4182,11 +4182,11 @@ class MyKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         if (vaultSettingPin && hasVaultPin()) {
-            top.addView(pill("✖ إلغاء", 1f, pal.key, 38, 13f) {
+            top.addView(pill("✖ إلغاء", 1f, pal.key, 34, 13f) {
                 vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; renderContent()
             })
         } else {
-            top.addView(pill("⌨ رجوع", 1f, pal.accent, 38, 13f) {
+            top.addView(pill("⌨ رجوع", 1f, pal.accent, 34, 13f) {
                 vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; backToKeys()
             })
         }
@@ -4202,13 +4202,13 @@ class MyKeyboardService : InputMethodService() {
                 setMode && pinFirst == null -> "اختار رمز جديد (4 إلى 8 أرقام)"
                 setMode -> "أعد كتابة الرمز للتأكيد"
                 else -> "اكتب رمز الخزنة"
-            }, 14f, pal.text
+            }, 13f, pal.text
         ).apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
             setPadding(0, dp(2), 0, dp(0))
         }
-        val dots = label("", 22f, pal.text).apply {
+        val dots = label("", 16f, pal.text).apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
         }
@@ -4220,6 +4220,8 @@ class MyKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
         }
+        fun say(t: String) { msg.text = t; msg.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE }
+        say(msg.text.toString())
         box.addView(title)
         box.addView(dots)
         box.addView(msg)
@@ -4228,7 +4230,7 @@ class MyKeyboardService : InputMethodService() {
 
         fun submit() {
             val pin = pinBuf.toString()
-            if (pin.length < 4) { msg.text = "الرمز لازم 4 أرقام على الأقل"; return }
+            if (pin.length < 4) { say("الرمز لازم 4 أرقام على الأقل"); return }
             if (setMode) {
                 if (pinFirst == null) {
                     pinFirst = pin; pinBuf.setLength(0); pinMsg = ""; renderContent()
@@ -4247,7 +4249,7 @@ class MyKeyboardService : InputMethodService() {
             val lock = vaultPrefs.getLong("lock", 0L)
             if (now < lock) {
                 pinBuf.setLength(0); refresh()
-                msg.text = "مقفول مؤقتاً، حاول بعد ${(lock - now) / 1000 + 1} ثانية"
+                say("مقفول مؤقتاً، حاول بعد ${(lock - now) / 1000 + 1} ثانية")
                 return
             }
             if (checkVaultPin(pin)) {
@@ -4260,9 +4262,9 @@ class MyKeyboardService : InputMethodService() {
                 if (f >= 5) {
                     val secs = 30L * minOf(f - 4, 20)
                     ed.putLong("lock", now + secs * 1000)
-                    msg.text = "رمز غلط $f مرات، انتظر $secs ثانية"
+                    say("رمز غلط $f مرات، انتظر $secs ثانية")
                 } else {
-                    msg.text = "رمز غلط ($f/5)"
+                    say("رمز غلط ($f/5)")
                 }
                 ed.apply()
                 pinBuf.setLength(0); refresh()
@@ -4276,21 +4278,21 @@ class MyKeyboardService : InputMethodService() {
         listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { r ->
             val lr = padRow()
             r.forEach { d ->
-                lr.addView(pill(d, 1f, pal.key, 42, 18f) {
+                lr.addView(pill(d, 1f, pal.key, 36, 17f) {
                     if (pinBuf.length < 8) { pinBuf.append(d); refresh() }
                 })
             }
             box.addView(lr)
         }
         val last = padRow()
-        last.addView(pill("⌫", 1f, pal.key, 42, 18f) {
+        last.addView(pill("⌫", 1f, pal.key, 36, 17f) {
             if (pinBuf.isNotEmpty()) pinBuf.setLength(pinBuf.length - 1)
             refresh()
         })
-        last.addView(pill("0", 1f, pal.key, 42, 18f) {
+        last.addView(pill("0", 1f, pal.key, 36, 17f) {
             if (pinBuf.length < 8) { pinBuf.append("0"); refresh() }
         })
-        last.addView(pill("✔", 1f, pal.accent, 42, 18f) { submit() })
+        last.addView(pill("✔", 1f, pal.accent, 36, 17f) { submit() })
         box.addView(last)
         return box
     }
