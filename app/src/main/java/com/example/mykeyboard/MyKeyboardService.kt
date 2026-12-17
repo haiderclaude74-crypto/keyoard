@@ -814,6 +814,24 @@ class MyKeyboardService : InputMethodService() {
                 }
                 prefs.edit().putBoolean("mig12", true).apply()
             }
+            // ترحيل نهائي: نمسح تخطيط الرموز القديم (فيه صف الأرقام) ونحفظ الحذف فعلياً بالتخزين،
+            // لأن القراءة من شاشة الإعدادات كانت ترجّع النسخة القديمة المخزّنة
+            if (!prefs.getBoolean("mig14", false)) {
+                layouts.keys.removeAll { it % 1000 >= 300 }
+                layouts.forEach { (k, rows) ->
+                    if (k % 1000 < 300) rows.forEach { r ->
+                        val ni = r.indexOf("::NUM")
+                        if (ni >= 0 && "::EMOJI" !in r) r[ni] = "::EMOJI"
+                    }
+                }
+                val lj = JSONObject()
+                for ((m, rows) in layouts) {
+                    val ra = JSONArray()
+                    rows.forEach { r -> ra.put(JSONArray(r)) }
+                    lj.put(m.toString(), ra)
+                }
+                prefs.edit().putString("layouts3", lj.toString()).putBoolean("mig14", true).apply()
+            }
             prefs.getString("params3", null)?.let { s ->
                 val o = JSONObject(s)
                 o.keys().forEach { k ->
