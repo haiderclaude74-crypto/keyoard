@@ -4035,14 +4035,14 @@ class MyKeyboardService : InputMethodService() {
             box.addView(label("لازم تسمح للكيبورد بالوصول للصور حتى تظهر هنا", 13f).apply {
                 setPadding(dp(8), dp(10), dp(8), dp(6))
             })
-            box.addView(pill("السماح بالوصول للصور", 1f, pal.accent, 46, 15f) {
+            box.addView(rowOf(pill("السماح بالوصول للصور", 1f, pal.accent, 46, 15f) {
                 try {
                     startActivity(
                         Intent(this, MediaPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 } catch (e: Exception) {
                 }
-            })
+            }))
             box.addView(label("بعد ما تسمح، اضغط 🔄 تحديث", 12f).apply { setPadding(dp(8), dp(6), dp(8), dp(2)) })
             return box
         }
@@ -4173,6 +4173,13 @@ class MyKeyboardService : InputMethodService() {
         return pinHash(code, vaultPrefs.getString("rs", "") ?: "") == h
     }
 
+    /** pill وزنه بالعرض (weight) يحتاج صف أفقي، وإلا بالعمود ينطي عرض 0 ويختفي */
+    private fun rowOf(v: View): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        addView(v)
+    }
+
     private fun recoveryCodePanel(): View {
         val box = panelBox()
         val code = recCodeToShow ?: genRecoveryCode().also { recCodeToShow = it }
@@ -4196,11 +4203,11 @@ class MyKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
             setPadding(0, 0, 0, dp(8))
         })
-        box.addView(pill("✔ كتبته وحفظته", 1f, pal.accent, 44, 15f) {
+        box.addView(rowOf(pill("✔ كتبته وحفظته", 1f, pal.accent, 44, 15f) {
             saveRecovery(code)
             recCodeToShow = null
             renderContent()
-        })
+        }))
         return box
     }
 
@@ -4471,12 +4478,12 @@ class MyKeyboardService : InputMethodService() {
                 box.addView(label("لازم تسمح للكيبورد بالوصول للصور حتى تظهر هنا", 13f).apply {
                     setPadding(dp(8), dp(10), dp(8), dp(6))
                 })
-                box.addView(pill("السماح بالوصول للصور", 1f, pal.accent, 46, 15f) {
+                box.addView(rowOf(pill("السماح بالوصول للصور", 1f, pal.accent, 46, 15f) {
                     try {
                         startActivity(Intent(this, MediaPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (e: Exception) {
                     }
-                })
+                }))
                 box.addView(label("بعد ما تسمح، اضغط 🔄 تحديث", 12f).apply { setPadding(dp(8), dp(6), dp(8), dp(2)) })
                 return box
             }
@@ -4495,7 +4502,7 @@ class MyKeyboardService : InputMethodService() {
                     status.text = "تعذّر فتح شاشة الإخفاء"
                 }
             }
-            box.addView(hideBtn)
+            box.addView(rowOf(hideBtn))
             box.addView(status)
             box.addView(ScrollView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
