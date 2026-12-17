@@ -159,6 +159,8 @@ class MyKeyboardService : InputMethodService() {
     private var mode = AR
     private var lastLetterMode = AR
     private var shift = false
+    private var capsLock = false          // ضغطتين على ⇧ = كل الأحرف كابتل
+    private var lastShiftTap = 0L
     private var panel = P_KEYS
     private var showSettings = false
     private var editMode = false
@@ -440,7 +442,7 @@ class MyKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val hadShift = shift
-        shift = false
+        shift = false; capsLock = false
         // فتح جديد للكيبورد: يرجع دائماً لوحة الأحرف (مو أرقام/سمايلات)
         if (!restarting) resetPanels()
         fieldNoSug = computeNoSug(info)
@@ -790,6 +792,16 @@ class MyKeyboardService : InputMethodService() {
                     }
                 }
                 prefs.edit().putBoolean("mig7", true).apply()
+            }
+            // ترحيل: رجوع زر السمايل بلوحة الأحرف (الاستبدال بـ123 يصير فقط داخل الرموز)
+            if (!prefs.getBoolean("mig12", false)) {
+                layouts.forEach { (k, rows) ->
+                    if (k % 1000 < 300) rows.forEach { r ->
+                        val ni = r.indexOf("::NUM")
+                        if (ni >= 0 && "::EMOJI" !in r) r[ni] = "::EMOJI"
+                    }
+                }
+                prefs.edit().putBoolean("mig12", true).apply()
             }
             prefs.getString("params3", null)?.let { s ->
                 val o = JSONObject(s)
@@ -1664,14 +1676,40 @@ class MyKeyboardService : InputMethodService() {
         val h = p[1]
         val sam = samRow()
         return when (id) {
-            "::SHIFT" -> key(id, "⇧", 1.5f * w, h, if (shift) pal.accent else pal.special, 20f) {
-                shift = !shift; renderContent()
+            "::SHIFT" -> key(id, if (capsLock) "⇪" else "⇧", 1.5f * w, h, if (shift) pal.accent else pal.special, 20f) {
+                val now = SystemClock.uptimeMillis()
+                if (capsLock && shift) {
+                    capsLock = false; shift = false
+                } else if (shift && now - lastShiftTap < 450) {
+                    capsLock = true; shift = true
+                } else {
+                    capsLock = false
+                    shift = !shift
+                }
+                lastShiftTap = now
+                renderContent()
             }
             "::DEL" -> key(id, "⌫", 1.5f * w, h, pal.special, 20f, repeat = true) { deleteOne() }
             "::SYM" -> key(id, symLabel(), (if (sam) 1.25f else 1.4f) * w, h, pal.special, 16f) { toggleSym(1) }
             "::SYM2" -> key(id, "@?!", 1.25f * w, h, pal.special, 13f) { toggleSym(1) }
-            "::NUM" -> key(id, "123", 1.25f * w, h, pal.special, 16f) { samPage = 0; renderContent() }
-            "::EMOJI" -> key(id, "😊", 1.2f * w, h, pal.special, 18f) { togglePanel(P_GIF) }
+            "::NUM" -> key(id, if (mode == SYM && samPage == 0) (if (lastLetterMode == AR) "أبج" else "ABC") else "123", 1.25f * w, h, pal.special, 16f) {
+                if (mode == SYM && samPage == 0) {
+                    mode = lastLetterMode
+                } else {
+                    if (mode != SYM) lastLetterMode = mode
+                    mode = SYM
+                    samPage = 0
+                }
+                shift = false; capsLock = false; selId = null
+                renderContent()
+            }
+            "::EMOJI" -> if (mode == SYM) {
+                // داخل الرموز: بدل السمايل يطلع زر الأرقام 123
+                key(id, "123", 1.2f * w, h, pal.special, 16f) {
+                    samPage = 0; shift = false; capsLock = false; selId = null
+                    renderContent()
+                }
+            } else key(id, "😊", 1.2f * w, h, pal.special, 18f) { togglePanel(P_GIF) }
             "::MIC" -> key(id, "🎤", 1.2f * w, h * 0.85f, pal.special, 17f) { togglePanel(P_VOICE) }
             "::FILL" -> View(this).apply {
                 val hPx = (dp(46) * heightScale * h * 0.85f).toInt().coerceAtLeast(dp(18))
@@ -2921,7 +2959,7 @@ class MyKeyboardService : InputMethodService() {
             refreshBuf()
             markTyping()
             updateSuggestions()
-            if (shift) {
+            if (shift && !capsLock) {
                 shift = false
                 renderContent()
             }
@@ -2942,7 +2980,7 @@ class MyKeyboardService : InputMethodService() {
             ic.commitText(s, 1)
             if (trActive()) trTyped(s)
         }
-        if (shift) {
+        if (shift && !capsLock) {
             shift = false
             renderContent()
         }
