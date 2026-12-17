@@ -472,7 +472,7 @@ class MyKeyboardService : InputMethodService() {
     /** يرجّع الكيبورد للأحرف: يُغلق أي لوحة (سمايلات، ترجمة، ضبط...) عند إخفاء الكيبورد */
     private fun resetPanels() {
         needsRender = true
-        vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null; pinMsg = ""
+        vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null; pinMsg = ""; recoveryMode = false; recCodeToShow = null
         stopVoice()
         panel = P_KEYS
         // لوحة الأرقام/الرموز (سامسونج) ترجع للأحرف
@@ -1084,7 +1084,7 @@ class MyKeyboardService : InputMethodService() {
     private fun togglePanel(p: Int) {
         panel = if (panel == p) P_KEYS else p
         vaultAdd = false; vaultSelect = false; vaultSel.clear(); vaultConfirmDel = false
-        if (panel != P_VAULT) { vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null }
+        if (panel != P_VAULT) { vaultUnlocked = false; vaultSettingPin = false; pinBuf.setLength(0); pinFirst = null; recoveryMode = false; recCodeToShow = null }
         showSettings = false
         editMode = false
         selId = null
@@ -1093,7 +1093,7 @@ class MyKeyboardService : InputMethodService() {
     }
 
     private fun backToKeys() {
-        vaultUnlocked = false
+        vaultUnlocked = false; recoveryMode = false; recCodeToShow = null
         panel = P_KEYS
         kbBuf.setLength(0)
         showSettings = false
@@ -4155,6 +4155,54 @@ class MyKeyboardService : InputMethodService() {
     private val pinBuf = StringBuilder()
     private var pinFirst: String? = null
     private var pinMsg = ""
+    private var recoveryMode = false          // إدخال رمز الاسترجاع (نسيت الرمز)
+    private var recCodeToShow: String? = null // رمز استرجاع جديد ينعرض مرة وحدة ولا ينحفظ إلا بعد ما يأكد المستخدم
+
+    private fun hasRecovery() = vaultPrefs.getString("rh", null) != null
+
+    private fun genRecoveryCode(): String =
+        String.format("%08d", java.security.SecureRandom().nextInt(100_000_000))
+
+    private fun saveRecovery(code: String) {
+        val salt = java.util.UUID.randomUUID().toString()
+        vaultPrefs.edit().putString("rs", salt).putString("rh", pinHash(code, salt)).apply()
+    }
+
+    private fun checkRecovery(code: String): Boolean {
+        val h = vaultPrefs.getString("rh", null) ?: return false
+        return pinHash(code, vaultPrefs.getString("rs", "") ?: "") == h
+    }
+
+    private fun recoveryCodePanel(): View {
+        val box = panelBox()
+        val code = recCodeToShow ?: genRecoveryCode().also { recCodeToShow = it }
+        box.addView(label("🆘 رمز الاسترجاع", 14f, pal.text).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            setPadding(0, dp(6), 0, dp(2))
+        })
+        box.addView(label("اكتبه بمكان آمن. إذا نسيت رمز الخزنة تدخل بيه.", 12f).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+        })
+        box.addView(label(code.substring(0, 4) + "   " + code.substring(4), 30f, pal.text).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            setPadding(0, dp(10), 0, dp(10))
+        })
+        box.addView(label("⚠ ما يظهر مرة ثانية، ويشتغل مرة وحدة ثم ينعطيك رمز جديد.", 11f).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            setPadding(0, 0, 0, dp(8))
+        })
+        box.addView(pill("✔ كتبته وحفظته", 1f, pal.accent, 44, 15f) {
+            saveRecovery(code)
+            recCodeToShow = null
+            renderContent()
+        })
+        return box
+    }
 
     private fun pinHash(pin: String, salt: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest((salt + pin).toByteArray())
@@ -4175,15 +4223,15 @@ class MyKeyboardService : InputMethodService() {
 
     private fun pinPanel(): View {
         val box = panelBox()
-        val setMode = !hasVaultPin() || vaultSettingPin
+        val setMode = !recoveryMode && (!hasVaultPin() || vaultSettingPin)
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             gravity = Gravity.CENTER_VERTICAL
         }
-        if (vaultSettingPin && hasVaultPin()) {
+        if (recoveryMode || (vaultSettingPin && hasVaultPin())) {
             top.addView(pill("✖ إلغاء", 1f, pal.key, 34, 13f) {
-                vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; renderContent()
+                recoveryMode = false; vaultSettingPin = false; pinFirst = null; pinBuf.setLength(0); pinMsg = ""; renderContent()
             })
         } else {
             top.addView(pill("⌨ رجوع", 1f, pal.accent, 34, 13f) {
@@ -4194,11 +4242,18 @@ class MyKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, WRAP, 2f)
         })
-        top.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        if (!setMode && !recoveryMode) {
+            top.addView(pill("🆘 نسيت؟", 1f, pal.key, 34, 12f) {
+                recoveryMode = true; pinBuf.setLength(0); pinMsg = ""; renderContent()
+            })
+        } else {
+            top.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        }
         box.addView(top)
 
         val title = label(
             when {
+                recoveryMode -> "اكتب رمز الاسترجاع (8 أرقام)"
                 setMode && pinFirst == null -> "اختار رمز جديد (4 إلى 8 أرقام)"
                 setMode -> "أعد كتابة الرمز للتأكيد"
                 else -> "اكتب رمز الخزنة"
@@ -4214,7 +4269,7 @@ class MyKeyboardService : InputMethodService() {
         }
         val msg = label(
             if (pinMsg.isNotEmpty()) pinMsg
-            else if (setMode && pinFirst == null) "⚠ إذا نسيت الرمز ما تكدر ترجع الصور المخفية" else "",
+            else if (setMode && pinFirst == null) "بعد ما تختار الرمز يطلع لك رمز استرجاع، احفظه" else "",
             11f
         ).apply {
             gravity = Gravity.CENTER
@@ -4230,6 +4285,7 @@ class MyKeyboardService : InputMethodService() {
 
         fun submit() {
             val pin = pinBuf.toString()
+            if (recoveryMode && pin.length != 8) { say("رمز الاسترجاع 8 أرقام"); return }
             if (pin.length < 4) { say("الرمز لازم 4 أرقام على الأقل"); return }
             if (setMode) {
                 if (pinFirst == null) {
@@ -4252,7 +4308,19 @@ class MyKeyboardService : InputMethodService() {
                 say("مقفول مؤقتاً، حاول بعد ${(lock - now) / 1000 + 1} ثانية")
                 return
             }
-            if (checkVaultPin(pin)) {
+            if (recoveryMode && !hasRecovery()) {
+                pinBuf.setLength(0); refresh()
+                say("ما كو رمز استرجاع محفوظ لهذي الخزنة")
+                return
+            }
+            val okPin = if (recoveryMode) checkRecovery(pin) else checkVaultPin(pin)
+            if (okPin && recoveryMode) {
+                // رمز الاسترجاع ينحرق بعد الاستعمال، وتختار رمز جديد ثم يطلع لك رمز استرجاع جديد
+                vaultPrefs.edit().putInt("fails", 0).putLong("lock", 0L).remove("rh").remove("rs").apply()
+                recoveryMode = false; vaultSettingPin = true; pinFirst = null
+                pinBuf.setLength(0); pinMsg = "تمام ✔ اختار رمز جديد للخزنة"
+                renderContent()
+            } else if (okPin) {
                 vaultPrefs.edit().putInt("fails", 0).putLong("lock", 0L).apply()
                 pinBuf.setLength(0); pinMsg = ""; vaultUnlocked = true
                 renderContent()
@@ -4262,9 +4330,9 @@ class MyKeyboardService : InputMethodService() {
                 if (f >= 5) {
                     val secs = 30L * minOf(f - 4, 20)
                     ed.putLong("lock", now + secs * 1000)
-                    say("رمز غلط $f مرات، انتظر $secs ثانية")
+                    say((if (recoveryMode) "رمز الاسترجاع غلط" else "رمز غلط") + " $f مرات، انتظر $secs ثانية")
                 } else {
-                    say("رمز غلط ($f/5)")
+                    say((if (recoveryMode) "رمز الاسترجاع غلط" else "رمز غلط") + " ($f/5)")
                 }
                 ed.apply()
                 pinBuf.setLength(0); refresh()
@@ -4345,6 +4413,7 @@ class MyKeyboardService : InputMethodService() {
 
     private fun vaultPanel(): View {
         if (!vaultUnlocked || vaultSettingPin) return pinPanel()
+        if (!hasRecovery() || recCodeToShow != null) return recoveryCodePanel()
         val box = panelBox()
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
